@@ -234,7 +234,7 @@ function cycle(td){
 }
 document.addEventListener("click", e => {
   const cell = e.target.closest("td.cell");
-  if(cell){ if(suppressClick) return; cycle(cell); return; }
+  if(cell){ if(painting || performance.now() < clickBlockUntil) return; cycle(cell); return; }
   const day = e.target.closest("button[data-day]");
   if(day){
     const keys = CONFIG.KOMAS.map(([k]) => day.dataset.day + "_" + k);
@@ -247,7 +247,7 @@ document.addEventListener("click", e => {
   }
 });
 /* ---------- なぞって入力（最初のマスの「次の印」を、なぞったマス全部に入れる） ---------- */
-let suppressClick = false, painting = false, paintVal, lastCell = null, lastX = 0, lastY = 0;
+let clickBlockUntil = 0, painting = false, paintVal, lastCell = null, lastX = 0, lastY = 0;
 const nextOf = v => CYCLE[(CYCLE.indexOf(v)+1) % CYCLE.length];
 function paintOne(td){
   if(td === lastCell) return;
@@ -261,7 +261,7 @@ document.addEventListener("pointerdown", e => {
   if(e.pointerType === "mouse" && e.button !== 0) return;
   const canPaint = e.pointerType === "mouse" || document.body.classList.contains("paint");
   if(!canPaint) return;                    // スマホでスイッチがオフのとき: 従来どおり、押して切り替え
-  painting = true; suppressClick = true; lastCell = null; lastX = e.clientX; lastY = e.clientY;
+  painting = true; lastCell = null; lastX = e.clientX; lastY = e.clientY;
   paintVal = nextOf(marks[td.dataset.key]);
   paintOne(td);
 });
@@ -280,7 +280,8 @@ document.addEventListener("pointermove", e => {
 function endPaint(){
   if(!painting) return;
   painting = false; saveDraft(); markDirty();
-  setTimeout(() => { suppressClick = false; }, 0);   // 直後に来るclickだけ無視する
+  // 指を離したあとのclickは、スマホでは数百ミリ秒遅れて来る。pointerdownで印を入れ済みなので、しばらくマスのclickを無視する
+  clickBlockUntil = performance.now() + 800;
 }
 document.addEventListener("pointerup", endPaint);
 document.addEventListener("pointercancel", endPaint);
