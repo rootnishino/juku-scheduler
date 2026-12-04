@@ -224,13 +224,14 @@ function renderUnits(start){
     return {u, mem, unknown, t, g};
   }).sort((a,b) => tIdx(a.u.teacher) - tIdx(b.u.teacher) || a.g - b.g || a.u.subject.localeCompare(b.u.subject, "ja"));
   const tnames = [...new Set(units.map(x => x.u.teacher))];
-  let h = '<div class="ttabs">' + [["", `すべて（${units.length}）`]].concat(tnames.map(t => [t, `${t}（${units.filter(x => x.u.teacher === t).length}）`]))
+  if(!tnames.includes(unitT)) unitT = tnames[0] || "";   // 「すべて」のタブは置かない。最初は先頭の講師
+  let h = '<div class="ttabs">' + tnames.map(t => [t, `${t}（${units.filter(x => x.u.teacher === t).length}）`])
     .map(([v, l]) => `<button data-t="${esc(v)}" class="${v === unitT ? "on" : ""}">${esc(l)}</button>`).join("") + "</div>";
   h += '<p class="meta">×＝1人でも×がいる（来られない人の1文字。赤は講師）　△＝×はいないが△の人がいる　○＝それ以外　右上のうすい「？」＝未定の人がいる。未提出の人は「全部来られる」として数えています。</p>';
   // このタブのユニットを1つ選ぶプルダウン
-  const inT = units.map((x, i) => [x, i]).filter(([x]) => !unitT || x.u.teacher === unitT);
+  const inT = units.map((x, i) => [x, i]).filter(([x]) => x.u.teacher === unitT);
   if(unitSel !== "" && !inT.some(([, i]) => String(i) === unitSel)) unitSel = "";
-  h += `<div class="pick"><select id="unitSel"><option value="">${unitT ? esc(unitT) + "先生のユニット" : "ユニット"}をすべて表示（${inT.length}）</option>`
+  h += `<div class="pick"><select id="unitSel"><option value="">${esc(unitT)}先生のユニットをすべて表示（${inT.length}）</option>`
     + inT.map(([x, i]) => `<option value="${i}"${String(i) === unitSel ? " selected" : ""}>${esc(x.u.subject)}（${esc(x.u.teacher)}）${esc(x.mem.map(p => p.name).join("・"))}</option>`).join("")
     + "</select></div>";
   for(const [{u, mem, unknown, t}, i] of inT){
