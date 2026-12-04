@@ -5,11 +5,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>冬期講習 回答一覧（講師用）</title>
+<script>try{const t=localStorage.getItem("winter2026_theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(_){}</script>
 <style>
 :root{--bg:#f6f6f4;--card:#fff;--fg:#222;--sub:#666;--line:#ddd;--head:#f0f0ee;--ok:#e6f4e6;--x:#f4b6b6;--xfg:#a00;--t:#fde7a6;--q:#cfe3f7;--warn:#d9822b}
-@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--card:#2a2a2d;--fg:#eee;--sub:#aaa;--line:#444;--head:#35353a;--ok:#25402a;--x:#6b2f2f;--xfg:#ffb3b3;--t:#6b5a1c;--q:#27455f}}
+/* 表示の明るさ：自動（端末の設定に合わせる）／明るい／暗い。右上のボタンで切り替え、ブラウザに覚えておく */
+:root[data-theme="dark"]{--bg:#1c1c1e;--card:#2a2a2d;--fg:#eee;--sub:#aaa;--line:#444;--head:#35353a;--ok:#25402a;--x:#6b2f2f;--xfg:#ffb3b3;--t:#6b5a1c;--q:#27455f}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1c1e;--card:#2a2a2d;--fg:#eee;--sub:#aaa;--line:#444;--head:#35353a;--ok:#25402a;--x:#6b2f2f;--xfg:#ffb3b3;--t:#6b5a1c;--q:#27455f}}
+.theme{position:absolute;top:14px;right:16px;font-size:13px;padding:4px 12px;margin:0;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
 body{font-family:-apple-system,"Hiragino Sans",sans-serif;margin:0;padding:16px;background:var(--bg);color:var(--fg)}
-h1{font-size:20px;margin:0 0 12px}
+h1{font-size:20px;margin:0 0 12px;padding-right:120px}
 .box{background:var(--card);border-radius:8px;padding:12px 16px;margin-bottom:16px;line-height:1.8;max-width:420px}
 .box label{display:block;font-size:13px;color:var(--sub);margin-top:6px}
 .box input{font-size:16px;padding:6px 8px;width:100%;box-sizing:border-box}
@@ -53,6 +57,7 @@ table.form{border-collapse:collapse;width:100%;table-layout:fixed;font-family:"Z
 </head>
 <body>
 <h1>冬期講習 回答一覧（講師用）</h1>
+<button id="theme" class="theme" type="button"></button>
 
 <div id="loading" class="box hidden">読み込み中です。数秒かかることがあります…</div>
 <div id="login" class="box">
@@ -225,6 +230,18 @@ function renderUnits(start){
   box.innerHTML = h;
   box.querySelectorAll(".ttabs button").forEach(b => b.onclick = () => { unitT = b.dataset.t; renderUnits(start); });
 }
+
+/* 表示の明るさの切り替え（自動 → 明るい → 暗い） */
+const THEMES = [["", "表示：自動"], ["light", "表示：明るい"], ["dark", "表示：暗い"]];
+function showTheme(){ const t = document.documentElement.dataset.theme || ""; $("theme").textContent = THEMES.find(x => x[0] === t)[1]; }
+$("theme").onclick = () => {
+  const t = document.documentElement.dataset.theme || "";
+  const next = THEMES[(THEMES.findIndex(x => x[0] === t) + 1) % THEMES.length][0];
+  if(next) document.documentElement.dataset.theme = next; else delete document.documentElement.dataset.theme;
+  try{ next ? localStorage.setItem("winter2026_theme", next) : localStorage.removeItem("winter2026_theme"); }catch(_){}
+  showTheme();
+};
+showTheme();
 
 $("go").onclick = () => {
   const no = $("no").value.normalize("NFKC").replace(/\s+/g, ""), nm = $("nm").value;

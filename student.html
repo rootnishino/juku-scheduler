@@ -47,6 +47,25 @@ td.cell:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 td.cell.x{background:var(--x-bg);color:var(--x-ink)}
 td.cell.t{background:var(--t-bg);color:var(--t-ink)}
 td.cell.q{background:var(--q-bg);color:var(--q-ink)}
+/* 記入用紙と同じ形の表（黒い罫線、週の区切りは太線、コマの間は点線、日曜は灰色） */
+table.form{font-family:"Zen Maru Gothic","Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif;border:2px solid #222}
+.form col.pd{width:24px} .form col.tm{width:44px}
+.form th,.form td{border:1px solid #222}
+.form thead th{background:#fff;font-size:13px;font-weight:700;padding:3px 0}
+.form thead th button{padding:2px 0}
+.form th.wn{font-size:34px;line-height:1;font-weight:700}
+.form tr.pdh th{font-size:11px;font-weight:normal;padding:2px 0}
+.form .sunc,.form td.cell[data-sun]:not(.x):not(.t):not(.q){background:#efefef}
+.form tbody th{background:#fff;font-weight:normal;font-size:13px;padding:0}
+.form tbody th.time{font-size:11px}
+.form tbody td,.form tbody th{border-top:1px dotted #888}
+.form td.cell{height:40px}
+@media (max-width:480px){   /* スマホでは日付が隣の列にはみ出さないよう、見出しを小さくする */
+  .form col.pd{width:20px} .form col.tm{width:38px}
+  .form thead th{font-size:11px;letter-spacing:-.03em}
+  .form th.wn{font-size:28px}
+  .form tbody th{font-size:12px} .form tbody th.time{font-size:10px}
+}
 .count{display:flex;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:6px 0 0 6px}
 textarea{width:100%;min-height:84px;border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit}
 .check{display:flex;gap:8px;align-items:flex-start}
@@ -186,18 +205,25 @@ function buildWeeks(){
   let html = "";
   for(let w=0; w<CONFIG.WEEKS; w++){
     const first = dateOf(w,0), last = dateOf(w,6);
-    html += `<section class="card week"><h2>第${w+1}週　${first.getMonth()+1}/${first.getDate()}〜${last.getMonth()+1}/${last.getDate()}</h2><div class="scroll"><table class="grid" data-w="${w}"><thead><tr><th class="koma"></th>`;
+    // 中学生に配った記入用紙（2026冬期講習個人予定提出用）と同じ形：左上に大きな週の番号、日付と曜日の2段、PD・TIME の列。日曜は灰色
+    html += `<section class="card week"><div class="scroll"><table class="grid form" data-w="${w}" aria-label="第${w+1}週 ${first.getMonth()+1}/${first.getDate()}〜${last.getMonth()+1}/${last.getDate()}">`
+      + `<colgroup><col class="pd"><col class="tm">${"<col>".repeat(CONFIG.DOWS.length)}</colgroup><thead><tr><th colspan="2" rowspan="2" class="wn">${w+1}</th>`;
     for(const d of CONFIG.DOWS){
       const dt = dateOf(w,d);
-      const cls = CONFIG.RED_DAYS.includes(iso(dt)) || d===0 ? "sun" : d===6 ? "sat" : "";
-      html += `<th class="${cls}"><button type="button" data-day="${w}_${d}" aria-label="${dt.getMonth()+1}月${dt.getDate()}日 ${WD[d]}曜日 全部">${dt.getMonth()+1}/${dt.getDate()}<br>${WD[d]}</button></th>`;
+      const cls = CONFIG.RED_DAYS.includes(iso(dt)) || d===0 ? "sun" : "";
+      html += `<th class="${cls}"><button type="button" data-day="${w}_${d}" aria-label="${dt.getMonth()+1}月${dt.getDate()}日 ${WD[d]}曜日 全部">${dt.getMonth()+1}/${dt.getDate()}</button></th>`;
     }
-    html += `</tr></thead><tbody>`;
+    html += `</tr><tr>`;
+    for(const d of CONFIG.DOWS){
+      const dt = dateOf(w,d);
+      html += `<th class="${CONFIG.RED_DAYS.includes(iso(dt)) || d===0 ? "sun" : ""}"><button type="button" data-day="${w}_${d}" tabindex="-1" aria-hidden="true">${WD[d]}</button></th>`;
+    }
+    html += `</tr><tr class="pdh"><th>PD</th><th>TIME</th>${CONFIG.DOWS.map(d => `<th${d===0 ? ' class="sunc"' : ""}></th>`).join("")}</tr></thead><tbody>`;
     for(const [k,time] of CONFIG.KOMAS){
-      html += `<tr><th class="koma"><b>${k}限</b>${time}</th>`;
+      html += `<tr><th class="pdn">${k}</th><th class="time">${time}</th>`;
       for(const d of CONFIG.DOWS){
         const dt = dateOf(w,d);
-        html += `<td class="cell" tabindex="0" role="button" data-key="${w}_${d}_${k}" aria-label="${dt.getMonth()+1}月${dt.getDate()}日 ${k}限"></td>`;
+        html += `<td class="cell" tabindex="0" role="button" data-key="${w}_${d}_${k}"${d===0 ? " data-sun" : ""} aria-label="${dt.getMonth()+1}月${dt.getDate()}日 ${k}限"></td>`;
       }
       html += `</tr>`;
     }
