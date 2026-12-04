@@ -12,6 +12,7 @@
 :root[data-theme="dark"]{--bg:#1c1c1e;--card:#2a2a2d;--fg:#eee;--sub:#aaa;--line:#444;--head:#35353a;--ok:#25402a;--x:#6b2f2f;--xfg:#ffb3b3;--t:#6b5a1c;--q:#27455f}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1c1e;--card:#2a2a2d;--fg:#eee;--sub:#aaa;--line:#444;--head:#35353a;--ok:#25402a;--x:#6b2f2f;--xfg:#ffb3b3;--t:#6b5a1c;--q:#27455f}}
 .theme{position:absolute;top:14px;right:16px;font-size:13px;padding:4px 12px;margin:0;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+html{touch-action:manipulation}  /* スマホのダブルタップで拡大しない（指2本の拡大はできる） */
 body{font-family:-apple-system,"Hiragino Sans",sans-serif;margin:0;padding:16px;background:var(--bg);color:var(--fg)}
 h1{font-size:20px;margin:0 0 12px;padding-right:120px}
 .box{background:var(--card);border-radius:8px;padding:12px 16px;margin-bottom:16px;line-height:1.8;max-width:420px}
