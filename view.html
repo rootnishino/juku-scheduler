@@ -34,6 +34,11 @@ td.mx{background:var(--x);color:var(--xfg)}td.mt{background:var(--t)}td.mq{backg
 .plist a.done{opacity:.6}.plist h3{font-size:14px;margin:12px 0 4px}
 .edit{font-size:12px;margin-left:8px}
 /* ユニット別：中学生に配った記入用紙（2026冬期講習個人予定提出用）と同じ形の表 */
+.tipbox{position:fixed;left:8px;right:8px;bottom:8px;z-index:20;max-width:640px;margin:0 auto;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.25);padding:10px 40px 10px 14px;font-size:14px;line-height:1.6;max-height:45vh;overflow:auto}
+.tipbox #tipBody{white-space:pre-wrap}
+.tipbox #tipClose{position:absolute;top:6px;right:6px;margin:0;padding:2px 10px;font-size:16px;border:0;background:none;color:var(--sub);cursor:pointer}
+.form td[data-tip]{cursor:pointer}
+.pick{margin:0 0 12px}.pick select{font-size:15px;padding:6px 8px;max-width:100%;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
 .ttabs{margin:0 0 10px}.ttabs button{margin:0 6px 6px 0;padding:4px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
 .ttabs button.on{background:#2a7a7a;color:#fff;border-color:#2a7a7a}
 .ucard{background:var(--card);border-radius:8px;padding:10px 14px;margin-bottom:14px;max-width:980px}
@@ -69,6 +74,8 @@ table.form{border-collapse:collapse;width:100%;table-layout:fixed;font-family:"Z
   <div id="msg" class="err"></div>
 </div>
 
+<!-- マスを押したときに、中身（誰が×・△・？か、？の補足）を下に出す。スマホではマウスを乗せられないため -->
+<div id="tipbox" class="tipbox hidden" role="dialog" aria-live="polite"><button id="tipClose" type="button" aria-label="閉じる">×</button><b id="tipWhen"></b><div id="tipBody"></div></div>
 <div id="main" class="hidden">
   <div class="box sum" id="sum"></div>
   <div class="tabs"><button data-f="all" class="on">全員</button><button data-f="student">生徒</button><button data-f="teacher">講師</button><button data-f="proxy">代理入力</button><button data-f="unit">ユニット別</button><button id="reload">更新</button><a href="student.html" style="margin-left:6px">自分の予定を出す</a></div>
@@ -81,7 +88,7 @@ const KEY = "winter2026_view_cred";
 const WD = "日月火水木金土";
 const MARK = {x:"×", t:"△", q:"？"};
 const $ = id => document.getElementById(id);
-let cred = null, data = null, filter = "all", unitT = "";
+let cred = null, data = null, filter = "all", unitT = "", unitSel = "", personSel = "";
 
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 async function post(body){
@@ -107,6 +114,12 @@ async function load(no, name, auto){
   $("login").classList.add("hidden"); $("main").classList.remove("hidden");
   render();
 }
+// 学年の並び：小 → 中 → 高（それぞれ1年から）→ その他（既卒など）→ 講師
+function gradeRank(g){
+  if(g === "講師") return 99;
+  const i = "小中高".indexOf(String(g).charAt(0));
+  return i < 0 ? 90 : i * 10 + (Number(String(g).charAt(1)) || 0);
+}
 function render(){
   const slots = data.weeks * data.dows.length * data.komas.length;
   const ppl = data.people;
@@ -122,25 +135,40 @@ function render(){
     stu.forEach(p => (byGrade[p.grade] = byGrade[p.grade] || []).push(p));
     $("cards").className = "plist";
     $("cards").innerHTML = '<p class="meta">生徒の名前を押すと、その生徒の代わりに入力できます（提出済みの人は、直せます）。薄い表示は提出済みです。</p>'
-      + Object.keys(byGrade).sort((a,b) => a.localeCompare(b, "ja")).map(g =>
+      + Object.keys(byGrade).sort((a,b) => gradeRank(a) - gradeRank(b)).map(g =>
         `<h3>${esc(g)}</h3>` + byGrade[g].sort((a,b) => a.name.localeCompare(b.name, "ja")).map(p =>
           `<a class="${p.submitted ? "done" : ""}" href="student.html#proxy=${p.ref}">${esc(p.name)}${p.submitted ? " ✓" : ""}</a>`).join("")).join("");
     return;
   }
-  $("cards").className = "cards";
-  const list = ppl.filter(p => p.submitted && (filter === "all" || (filter === "teacher") === (p.grade === "講師")));
-  list.sort((a,b) => (a.grade === "講師") - (b.grade === "講師") || a.grade.localeCompare(b.grade, "ja") || a.name.localeCompare(b.name, "ja"));
-  $("cards").innerHTML = list.map(p => {
+  $("cards").className = "";
+  const inTab = ppl.filter(p => filter === "all" || (filter === "teacher") === (p.grade === "講師"));
+  inTab.sort((a,b) => gradeRank(a.grade) - gradeRank(b.grade) || a.name.localeCompare(b.name, "ja"));
+  // 人を選ぶプルダウン（学年ごとにまとめる。未提出の人は選べるが、表は出ない）
+  if(personSel && !inTab.some(p => String(p.ref) === personSel)) personSel = "";
+  const groups = [];
+  inTab.forEach(p => { const g = p.grade === "講師" ? "講師" : p.grade; let x = groups.find(y => y[0] === g); if(!x) groups.push(x = [g, []]); x[1].push(p); });
+  const picker = `<div class="pick"><select id="personSel"><option value="">${esc(filter === "teacher" ? "講師全員" : filter === "student" ? "生徒全員" : "全員")}を表示（提出済み ${inTab.filter(p => p.submitted).length}名）</option>`
+    + groups.map(([g, ps]) => `<optgroup label="${esc(g)}">` + ps.map(p =>
+      `<option value="${p.ref}"${String(p.ref) === personSel ? " selected" : ""}>${esc(p.name)}${p.grade === "講師" ? " 先生" : ""}${p.submitted ? "" : "（未提出）"}</option>`).join("") + "</optgroup>").join("")
+    + "</select></div>";
+  const sel = personSel ? inTab.find(p => String(p.ref) === personSel) : null;
+  const list = sel ? [sel] : inTab.filter(p => p.submitted);
+  $("cards").innerHTML = picker + '<div class="cards">' + (sel && !sel.submitted
+    ? `<section class="card"><h2>${esc(sel.name)}${sel.grade === "講師" ? " 先生" : ""}<small>${esc(sel.grade)}</small>${sel.grade === "講師" ? "" : `<a class="edit" href="student.html#proxy=${sel.ref}">代理入力</a>`}</h2><p class="meta">まだ提出していません。</p></section>`
+    : list.map(p => {
     const nx = Object.values(p.marks).filter(v => v === "x").length;
     let h = `<section class="card"><h2>${esc(p.name)}${p.grade === "講師" ? " 先生" : ""}<small>${esc(p.grade)}</small>${p.grade === "講師" ? "" : `<a class="edit" href="student.html#proxy=${p.ref}">代理入力・直す</a>`}</h2>`
       + `<p class="meta">提出 ${esc(p.at)}${p.subjects ? " ／ 科目 " + esc(p.subjects) : ""} ／ 来られる枠 ${slots - nx}/${slots}${p.late ? ' ／ <b class="late">締切後</b>' : ""}</p>`;
     if(p.memo.trim()) h += `<p class="memo">補足：${esc(p.memo.trim())}</p>`;
     h += formTable(start, (w, d, k) => {
       const v = p.marks[`${w}_${d}_${k}`];
-      return [v ? "m" + v : (d === 0 ? "sunc" : ""), MARK[v] || "", ""];
+      const tip = v === "x" ? "×：来られない" : v === "t" ? "△：できれば避けたい"
+        : v === "q" ? "？：まだ決まっていない" + (p.memo.trim() ? "\n補足：" + p.memo.trim() : "") : "";
+      return [v ? "m" + v : (d === 0 ? "sunc" : ""), MARK[v] || "", tip];
     });
     return h + "</section>";
-  }).join("") || "<p>まだ提出がありません。</p>";
+  }).join("") || "<p>まだ提出がありません。</p>") + "</div>";
+  $("personSel").onchange = e => { personSel = e.target.value; render(); };
 }
 /* ---------- ユニット別：メンバー全員と講師が来られるコマ ----------
    ×＝1人でも×（来られない人を時間割アプリと同じ1文字で。講師は赤）　△＝×はいないが△の人がいる　○＝それ以外
@@ -165,7 +193,9 @@ function formTable(start, cell){
       rows += `<tr><th>${k}</th><th>${TIMES[i] || ""}</th>`;
       for(let d = 0; d < 7; d++){
         const [cls, txt, tip] = cell(w, d, k);
-        rows += `<td class="${cls}"${tip ? ` title="${esc(tip)}"` : ""}>${txt}</td>`;
+        const jd = new Date(start.getTime() + (7*w + d) * 86400000 + 9*3600000);
+        const when = `${jd.getUTCMonth()+1}/${jd.getUTCDate()}(${WD[d]}) ${k}限 ${TIMES[k-1] || ""}`;
+        rows += `<td class="${cls}"${tip ? ` title="${esc(tip)}" data-tip="${esc(tip)}" data-when="${esc(when)}"` : ""}>${txt}</td>`;
       }
       rows += "</tr>";
     });
@@ -189,15 +219,21 @@ function renderUnits(start){
     const mem = u.members.map(n => byName[norm(n)]).filter(Boolean);
     const unknown = u.members.filter(n => !byName[norm(n)]);
     const t = teachers[tIdx(u.teacher)];
-    const g = mem.map(p => p.grade).sort((a,b) => a.localeCompare(b, "ja"))[0] || "";
+    const g = Math.min(99, ...mem.map(p => gradeRank(p.grade)));
     return {u, mem, unknown, t, g};
-  }).sort((a,b) => tIdx(a.u.teacher) - tIdx(b.u.teacher) || a.g.localeCompare(b.g, "ja") || a.u.subject.localeCompare(b.u.subject, "ja"));
+  }).sort((a,b) => tIdx(a.u.teacher) - tIdx(b.u.teacher) || a.g - b.g || a.u.subject.localeCompare(b.u.subject, "ja"));
   const tnames = [...new Set(units.map(x => x.u.teacher))];
   let h = '<div class="ttabs">' + [["", `すべて（${units.length}）`]].concat(tnames.map(t => [t, `${t}（${units.filter(x => x.u.teacher === t).length}）`]))
     .map(([v, l]) => `<button data-t="${esc(v)}" class="${v === unitT ? "on" : ""}">${esc(l)}</button>`).join("") + "</div>";
   h += '<p class="meta">×＝1人でも×がいる（来られない人の1文字。赤は講師）　△＝×はいないが△の人がいる　○＝それ以外　右上のうすい「？」＝未定の人がいる。未提出の人は「全部来られる」として数えています。</p>';
-  for(const {u, mem, unknown, t} of units){
-    if(unitT && u.teacher !== unitT) continue;
+  // このタブのユニットを1つ選ぶプルダウン
+  const inT = units.map((x, i) => [x, i]).filter(([x]) => !unitT || x.u.teacher === unitT);
+  if(unitSel !== "" && !inT.some(([, i]) => String(i) === unitSel)) unitSel = "";
+  h += `<div class="pick"><select id="unitSel"><option value="">${unitT ? esc(unitT) + "先生のユニット" : "ユニット"}をすべて表示（${inT.length}）</option>`
+    + inT.map(([x, i]) => `<option value="${i}"${String(i) === unitSel ? " selected" : ""}>${esc(x.u.subject)}（${esc(x.u.teacher)}）${esc(x.mem.map(p => p.name).join("・"))}</option>`).join("")
+    + "</select></div>";
+  for(const [{u, mem, unknown, t}, i] of inT){
+    if(unitSel !== "" && String(i) !== unitSel) continue;
     const who = mem.concat(t ? [t] : []);
     const sub = who.filter(p => p.submitted), miss = who.filter(p => !p.submitted);
     let nOk = 0, nTri = 0;
@@ -207,7 +243,10 @@ function renderUnits(start){
       const tip = [];
       if(xs.length) tip.push("×：" + xs.map(p => p.name).join("、"));
       if(ts.length) tip.push("△：" + ts.map(p => p.name).join("、"));
-      if(qs.length) tip.push("？：" + qs.map(p => p.name).join("、"));
+      if(qs.length){
+        tip.push("？：" + qs.map(p => p.name).join("、"));
+        qs.filter(p => p.memo && p.memo.trim()).forEach(p => tip.push(`補足（${p.name}）：${p.memo.trim()}`));   // ？の理由は、本人の補足に書かれている
+      }
       let cls, txt;
       if(xs.length){
         cls = "x";
@@ -216,7 +255,7 @@ function renderUnits(start){
       else { cls = "o"; txt = "○"; nOk++; }
       if(d === 0) cls += " sunc";
       if(qs.length){ cls += " q"; txt = '<span class="qm">？</span>' + txt; }
-      return [cls, txt, tip.join(" / ")];
+      return [cls, txt, tip.join("\n")];
     });
     h += `<section class="ucard"><h2>${esc(u.subject)}（${esc(u.teacher)}）${u.memo ? `<small>${esc(u.memo)}</small>` : ""}</h2>`
       + `<p class="meta">メンバー：${mem.map(p => `${esc(p.name)}（${esc(ab(p))}）`).join("、") || "なし"}　｜　○ ${nOk}枠　△ ${nTri}枠`
@@ -225,8 +264,21 @@ function renderUnits(start){
       + `</p>${rows}</section>`;
   }
   box.innerHTML = h;
-  box.querySelectorAll(".ttabs button").forEach(b => b.onclick = () => { unitT = b.dataset.t; renderUnits(start); });
+  box.querySelectorAll(".ttabs button").forEach(b => b.onclick = () => { unitT = b.dataset.t; unitSel = ""; renderUnits(start); });
+  $("unitSel").onchange = e => { unitSel = e.target.value; renderUnits(start); };
 }
+
+/* マスを押すと中身を出す（スマホ用。パソコンではマウスを乗せても出る） */
+document.addEventListener("click", e => {
+  const td = e.target.closest && e.target.closest(".form td[data-tip]");
+  if(td){
+    $("tipWhen").textContent = td.dataset.when;
+    $("tipBody").textContent = td.dataset.tip;
+    $("tipbox").classList.remove("hidden");
+    return;
+  }
+  if(!e.target.closest || !e.target.closest("#tipbox") || e.target.id === "tipClose") $("tipbox").classList.add("hidden");
+});
 
 /* 表示の明るさの切り替え（自動 → 明るい → 暗い） */
 const THEMES = [["", "表示：自動"], ["light", "表示：明るい"], ["dark", "表示：暗い"]];
