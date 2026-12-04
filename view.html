@@ -29,6 +29,26 @@ td.mx{background:var(--x);color:var(--xfg)}td.mt{background:var(--t)}td.mq{backg
 .plist a{display:inline-block;margin:2px 8px 2px 0;padding:4px 10px;border:1px solid var(--line);border-radius:6px;text-decoration:none;color:var(--fg);background:var(--card)}
 .plist a.done{opacity:.6}.plist h3{font-size:14px;margin:12px 0 4px}
 .edit{font-size:12px;margin-left:8px}
+/* ユニット別：中学生に配った記入用紙（2026冬期講習個人予定提出用）と同じ形の表 */
+.ttabs{margin:0 0 10px}.ttabs button{margin:0 6px 6px 0;padding:4px 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+.ttabs button.on{background:#2a7a7a;color:#fff;border-color:#2a7a7a}
+.ucard{background:var(--card);border-radius:8px;padding:10px 14px;margin-bottom:14px;max-width:980px}
+.ucard h2{font-size:17px;margin:0 0 4px}.ucard h2 small{font-weight:normal;color:var(--sub);margin-left:10px;font-size:12px}
+.ucard .miss{color:#c0392b}
+table.form{border-collapse:collapse;width:100%;table-layout:fixed;font-family:"Zen Maru Gothic","Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif}
+.form col.pd{width:30px}.form col.tm{width:52px}
+.form th,.form td{border:1px solid var(--fg);text-align:center;padding:0;width:auto;white-space:normal}
+.form th{font-weight:normal;font-size:13px;background:var(--card)}
+.form tr.wk th{border-top:3px solid var(--fg);font-weight:700;padding:3px 0}
+.form th.wn{font-size:40px;font-weight:700;line-height:1}
+.form .sun{color:#c0392b}.form .sunc{background:var(--head)}
+.form tr.pdh th,.form tr.pdh td{font-size:12px;padding:2px 0}
+.form td{height:30px;font-size:18px;font-weight:700;position:relative;border-top:1px dotted var(--sub)}
+.form td.o{color:#2a8a2a}.form td.t{color:#d08a00;background:var(--t)}.form td.x{color:var(--sub);background:var(--head)}
+.form td.q .qm{position:absolute;top:1px;right:4px;font-size:10px;font-weight:normal;color:#2e6bb0;opacity:.5}
+/* ×の人数が増えてもマスの大きさは変えない */
+.form td.x .xn{display:flex;flex-wrap:wrap;justify-content:center;align-content:center;gap:0 4px;height:28px;overflow:hidden;font-size:12px;font-weight:normal;line-height:1.15}
+.form td.x .tch{color:#c0392b;font-weight:normal}
 </style>
 </head>
 <body>
@@ -45,7 +65,7 @@ td.mx{background:var(--x);color:var(--xfg)}td.mt{background:var(--t)}td.mq{backg
 
 <div id="main" class="hidden">
   <div class="box sum" id="sum"></div>
-  <div class="tabs"><button data-f="all" class="on">全員</button><button data-f="student">生徒</button><button data-f="teacher">講師</button><button data-f="proxy">代理入力</button><button id="reload">更新</button><a href="student.html" style="margin-left:6px">自分の予定を出す</a></div>
+  <div class="tabs"><button data-f="all" class="on">全員</button><button data-f="student">生徒</button><button data-f="teacher">講師</button><button data-f="proxy">代理入力</button><button data-f="unit">ユニット別</button><button id="reload">更新</button><a href="student.html" style="margin-left:6px">自分の予定を出す</a></div>
   <div class="cards" id="cards"></div>
 </div>
 
@@ -55,7 +75,7 @@ const KEY = "winter2026_view_cred";
 const WD = "日月火水木金土";
 const MARK = {x:"×", t:"△", q:"？"};
 const $ = id => document.getElementById(id);
-let cred = null, data = null, filter = "all";
+let cred = null, data = null, filter = "all", unitT = "";
 
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 async function post(body){
@@ -90,6 +110,7 @@ function render(){
     + `未提出の生徒：${esc(miss(stu))}<br>未提出の講師：${esc(miss(tea))}<br>`
     + `<small>緑＝来られる　赤×＝来られない　黄△＝避けたい　青？＝未定。未提出の人は、まだ予定が分かりません。</small>`;
   const start = new Date(data.start + "T00:00:00+09:00");
+  if(filter === "unit") return renderUnits(start);
   if(filter === "proxy"){
     const byGrade = {};
     stu.forEach(p => (byGrade[p.grade] = byGrade[p.grade] || []).push(p));
@@ -130,6 +151,81 @@ function render(){
     return h + "</div></section>";
   }).join("") || "<p>まだ提出がありません。</p>";
 }
+/* ---------- ユニット別：メンバー全員と講師が来られるコマ ----------
+   ×＝1人でも×（来られない人を時間割アプリと同じ1文字で。講師は赤）　△＝×はいないが△の人がいる　○＝それ以外
+   ？（未定）は記号を変えず、右上にうすく出す。未提出の人は「全部来られる」として数える。
+   組み合わせはスプレッドシートの「ユニット」シート、1文字は「略称」シートから読む（受け口の overview が返す） */
+const RED_DAYS = ["2027-01-01"];
+function renderUnits(start){
+  const box = $("cards");
+  box.className = "";
+  if(!data.units || !data.units.length){
+    box.innerHTML = "<p>ユニットの組み合わせが、まだスプレッドシートに登録されていません。</p>";
+    return;
+  }
+  const norm = s => String(s).normalize("NFKC").replace(/\s+/g, "");
+  const byName = {};
+  data.people.forEach(p => byName[norm(p.name)] = p);
+  const teachers = data.people.filter(p => p.grade === "講師");
+  const tIdx = t => { const i = teachers.findIndex(p => norm(p.name).startsWith(norm(t))); return i < 0 ? 99 : i; };
+  const ab = p => p.grade === "講師" ? p.name.charAt(0) : ((data.abbr || {})[p.name] || p.name.charAt(0));
+  const units = data.units.map(u => {
+    const mem = u.members.map(n => byName[norm(n)]).filter(Boolean);
+    const unknown = u.members.filter(n => !byName[norm(n)]);
+    const t = teachers[tIdx(u.teacher)];
+    const g = mem.map(p => p.grade).sort((a,b) => a.localeCompare(b, "ja"))[0] || "";
+    return {u, mem, unknown, t, g};
+  }).sort((a,b) => tIdx(a.u.teacher) - tIdx(b.u.teacher) || a.g.localeCompare(b.g, "ja") || a.u.subject.localeCompare(b.u.subject, "ja"));
+  const tnames = [...new Set(units.map(x => x.u.teacher))];
+  let h = '<div class="ttabs">' + [["", `すべて（${units.length}）`]].concat(tnames.map(t => [t, `${t}（${units.filter(x => x.u.teacher === t).length}）`]))
+    .map(([v, l]) => `<button data-t="${esc(v)}" class="${v === unitT ? "on" : ""}">${esc(l)}</button>`).join("") + "</div>";
+  h += '<p class="meta">×＝1人でも×がいる（来られない人の1文字。赤は講師）　△＝×はいないが△の人がいる　○＝それ以外　右上のうすい「？」＝未定の人がいる。未提出の人は「全部来られる」として数えています。</p>';
+  for(const {u, mem, unknown, t} of units){
+    if(unitT && u.teacher !== unitT) continue;
+    const who = mem.concat(t ? [t] : []);
+    const sub = who.filter(p => p.submitted), miss = who.filter(p => !p.submitted);
+    let nOk = 0, nTri = 0, rows = "";
+    for(let w = 0; w < data.weeks; w++){
+      rows += `<tr class="wk"><th colspan="2" rowspan="2" class="wn">${w+1}</th>`;
+      for(let d = 0; d < 7; d++){
+        const jd = new Date(start.getTime() + (7*w + d) * 86400000 + 9*3600000);
+        const iso = jd.toISOString().slice(0, 10);
+        rows += `<th class="${d === 0 || RED_DAYS.includes(iso) ? "sun" : ""}">${jd.getUTCMonth()+1}/${jd.getUTCDate()}</th>`;
+      }
+      rows += "</tr><tr>" + [...WD].map((c, d) => `<th class="${d === 0 ? "sun" : ""}">${c}</th>`).join("") + "</tr>";
+      rows += '<tr class="pdh"><th>PD</th><th>TIME</th><td class="sunc"></td>' + "<td></td>".repeat(6) + "</tr>";
+      data.komas.forEach((k, i) => {
+        rows += `<tr><th>${k}</th><th>${["13:00","14:10","15:20","16:30","17:40","18:50","20:00","21:10"][i] || ""}</th>`;
+        for(let d = 0; d < 7; d++){
+          const key = `${w}_${d}_${k}`;
+          const xs = sub.filter(p => p.marks[key] === "x"), ts = sub.filter(p => p.marks[key] === "t"), qs = sub.filter(p => p.marks[key] === "q");
+          const tip = [];
+          if(xs.length) tip.push("×：" + xs.map(p => p.name).join("、"));
+          if(ts.length) tip.push("△：" + ts.map(p => p.name).join("、"));
+          if(qs.length) tip.push("？：" + qs.map(p => p.name).join("、"));
+          let cls, txt;
+          if(xs.length){
+            cls = "x";
+            txt = xs.length === who.length ? "×" : '<span class="xn">' + xs.map(p => p === t ? `<b class="tch">${esc(ab(p))}</b>` : `<span>${esc(ab(p))}</span>`).join("") + "</span>";
+          } else if(ts.length){ cls = "t"; txt = "△"; nTri++; }
+          else { cls = "o"; txt = "○"; nOk++; }
+          if(d === 0) cls += " sunc";
+          if(qs.length){ cls += " q"; txt = '<span class="qm">？</span>' + txt; }
+          rows += `<td class="${cls}"${tip.length ? ` title="${esc(tip.join(" / "))}"` : ""}>${txt}</td>`;
+        }
+        rows += "</tr>";
+      });
+    }
+    h += `<section class="ucard"><h2>${esc(u.subject)}（${esc(u.teacher)}）${u.memo ? `<small>${esc(u.memo)}</small>` : ""}</h2>`
+      + `<p class="meta">メンバー：${mem.map(p => `${esc(p.name)}（${esc(ab(p))}）`).join("、") || "なし"}　｜　○ ${nOk}枠　△ ${nTri}枠`
+      + (miss.length ? `<br><span class="miss">未提出：${esc(miss.map(p => p.name + (p.grade === "講師" ? "先生" : "")).join("、"))}（全部来られる扱い）</span>` : "")
+      + (unknown.length ? `<br><span class="miss">名簿にない名前：${esc(unknown.join("、"))}</span>` : "")
+      + `</p><table class="form"><colgroup><col class="pd"><col class="tm">${"<col>".repeat(7)}</colgroup>${rows}</table></section>`;
+  }
+  box.innerHTML = h;
+  box.querySelectorAll(".ttabs button").forEach(b => b.onclick = () => { unitT = b.dataset.t; renderUnits(start); });
+}
+
 $("go").onclick = () => {
   const no = $("no").value.normalize("NFKC").replace(/\s+/g, ""), nm = $("nm").value;
   if(!/^[0-9]{4,10}$/.test(no) || !nm.trim()){ $("msg").textContent = "番号（数字）と氏名を入れてください。"; return; }

@@ -4,7 +4,7 @@
  * student.html から次を受け付けます。
  *   GET  ?action=ping              動作確認
  *   POST {action:"get", t:<生徒番号>, name:<氏名>}    番号と氏名が名簿と合えば、学年と提出済みの内容を返す
- *   POST {action:"overview", t, name}   講師だけ。全員の提出状況を返す（view.html が表にする）
+ *   POST {action:"overview", t, name}   講師だけ。全員の提出状況と、ユニットの組み合わせを返す（view.html が表にする）
  *   POST {action:"save", t:<生徒番号>, name:<氏名>, ...}  合えば予定を保存する（同じ番号なら上書き）
  * 氏名はURLに載せないため、どちらもPOSTで受けます。
  *
@@ -25,6 +25,8 @@ const CONFIG = {
   ANSWERS: '回答',   // 生徒ごとの最新の1行（提出し直すと上書き）
   HISTORY: '履歴',   // 提出のたびに1行足す（上書きしない）
   OVERVIEW: '一覧',  // 全員の予定を1枚の表にしたもの。提出のたびに作り直す（手で書き込まない）
+  UNITS: 'ユニット', // 列: 講師（苗字） / 科目 / メンバー（名簿の氏名を「、」でつなぐ） / メモ。担当が手で直す。view.html の「ユニット別」が読む
+  ABBR: '略称',      // 列: 氏名 / 1文字。ユニット別の表で、×のマスに出す1文字（時間割アプリと同じ字）
   START: '2026-12-20', // 1週目の日曜日（日付の見出し用）
 };
 const ANSWER_HEADERS = ['合言葉', '氏名', '学年', '提出日時', '科目', '予定(JSON)', '補足', '保護者確認', '提出回数', '締切後'];
@@ -252,7 +254,37 @@ function overviewData_() {
     }
     return p;
   });
-  return { ok: true, start: CONFIG.START, weeks: CONFIG.WEEKS, dows: CONFIG.DOWS, komas: CONFIG.KOMAS, people: people };
+  return { ok: true, start: CONFIG.START, weeks: CONFIG.WEEKS, dows: CONFIG.DOWS, komas: CONFIG.KOMAS, people: people,
+    units: unitsData_(ss), abbr: abbrData_(ss) };
+}
+
+// 「ユニット」シートの行を返す。シートが無ければ null（view.html は「まだありません」と出す）
+function unitsData_(ss) {
+  const sh = ss.getSheetByName(CONFIG.UNITS);
+  if (!sh) return null;
+  if (sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues()
+    .filter(function (r) { return String(r[0]).trim() || String(r[2]).trim(); })
+    .map(function (r) {
+      return {
+        teacher: String(r[0]).trim(),
+        subject: String(r[1]).trim(),
+        members: String(r[2]).split(/[、,，・\s]+/).map(function (x) { return x.trim(); }).filter(String),
+        memo: String(r[3] || '').trim(),
+      };
+    });
+}
+
+// 「略称」シートの 氏名 → 1文字
+function abbrData_(ss) {
+  const sh = ss.getSheetByName(CONFIG.ABBR);
+  const out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function (r) {
+    const n = String(r[0]).trim(), a = String(r[1]).trim();
+    if (n && a) out[n] = a.charAt(0);
+  });
+  return out;
 }
 
 /* ---------- 一覧シート（全員の予定を1枚で見る） ---------- */
