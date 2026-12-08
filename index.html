@@ -135,7 +135,7 @@
 
 <header>
   <h1>root 時間割スケジューラ</h1>
-  <div class="sub">ユニット（メンバー固定）を各コマに自動配置 ・ 制約チェック付き ・ データはこのPC内のみに保存されます <a href="#" onclick="openChangelog();return false" style="color:var(--muted);font-size:11px;text-decoration:none;margin-left:6px">更新履歴</a></div>
+  <div class="sub">ユニット（メンバー固定）を各コマに自動配置 ・ 制約チェック付き ・ データはこのPC（ブラウザ）と、講師でログインしたときは共有のスプレッドシートに保存されます <a href="#" onclick="openChangelog();return false" style="color:var(--muted);font-size:11px;text-decoration:none;margin-left:6px">更新履歴</a></div>
   <div class="season-bar">
     <span class="muted">シーズン：</span>
     <select id="seasonSelect"></select>
@@ -145,6 +145,7 @@
     <button class="btn small danger" onclick="deleteSeason()">削除</button>
     <span class="muted" style="font-size:12px">講師・生徒・ユニットの名簿は全シーズン共有／時間割・登校可能・コマ設定はシーズン別</span>
   </div>
+  <div class="season-bar" id="syncBar"></div>
 </header>
 
 <nav id="nav"></nav>
@@ -369,6 +370,31 @@
 </div>
 
 <!-- 確認モーダル -->
+<div class="modal-bg" id="syncLoginModal" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal" style="max-width:420px">
+    <h3>共有にログイン</h3>
+    <p class="hint" style="margin:4px 0 12px">講師用ページと同じ、講師の番号と氏名で入ります。ログインすると、このアプリのデータを講師どうしで共有し、生徒の提出回答も自動で取り込みます。</p>
+    <label>番号<input type="text" id="syncNo" inputmode="numeric" autocomplete="off"></label>
+    <label style="margin-top:8px">氏名（フルネーム）<input type="text" id="syncName" autocomplete="off"></label>
+    <p id="syncLoginMsg" style="color:var(--bad);min-height:1.4em;margin:8px 0"></p>
+    <div class="toolbar" style="justify-content:flex-end">
+      <button class="btn" onclick="document.getElementById('syncLoginModal').classList.remove('open')">キャンセル</button>
+      <button class="btn primary" id="syncLoginBtn" onclick="syncLoginSubmit()">ログイン</button>
+    </div>
+  </div>
+</div>
+<div class="modal-bg" id="syncConflictModal">
+  <div class="modal" style="max-width:480px">
+    <h3>ほかの人が先に保存しています</h3>
+    <p id="syncConflictMsg" style="margin:8px 0 12px"></p>
+    <p class="hint" style="margin:0 0 14px">どちらかを選んでください。迷ったら、先に「自分の版をファイルに保存」をしておくと、あとで戻せます。</p>
+    <div class="toolbar" style="justify-content:flex-end;flex-wrap:wrap">
+      <button class="btn" onclick="downloadBackup()">💾 自分の版をファイルに保存</button>
+      <button class="btn" onclick="syncResolve('theirs')">共有の版を開く（自分の変更は捨てる）</button>
+      <button class="btn danger" onclick="syncResolve('mine')">自分の版で上書き</button>
+    </div>
+  </div>
+</div>
 <div class="modal-bg" id="confirmModal">
   <div class="modal" style="max-width:420px">
     <h3 id="confirmTitle">確認</h3>
@@ -532,7 +558,7 @@ function ensureShared(){
   }
   app.seasons.forEach(se=>{ se.data.teachers=app.shared.teachers; se.data.students=app.shared.students; se.data.units=app.shared.units; });
 }
-function save(){ SW=null; localStorage.setItem(LS_KEY, JSON.stringify(app));
+function save(){ SW=null; localStorage.setItem(LS_KEY, JSON.stringify(app)); syncSchedule();
   if(typeof backupDir!=="undefined" && backupDir){ clearTimeout(_bkTimer); _bkTimer=setTimeout(autoBackup, 2500); } }
 function loadApp(){
   try{ const s=localStorage.getItem(LS_KEY); if(s) app=JSON.parse(s); }catch(e){}
@@ -716,6 +742,173 @@ function swapKomas(newKomas){
   state.units.forEach(u=>purge(u.pins));
   state.komas=newKomas;
 }
+
+/* ---------- 共有（冬期講習の受け口＝提出回答のスプレッドシート） ----------
+   講師の番号と氏名でログインすると、
+   ・アプリのデータ全体を受け口の「アプリ保存」シートに保存し、開いたときに読み込む（版の番号でぶつかりを見つける）
+   ・生徒・講師の提出回答を読み、提出日時が前回取り込んだときと違う人だけ、登校（出勤）可能時間を上書きする
+   番号と氏名は講師用ページ（view.html）と同じ場所に覚える。 */
+const SYNC_ENDPOINT="https://script.google.com/macros/s/AKfycbxg9eKtL1lgy0m6Nl3jHVO_esfZ0AF-rvPXDh89SQnpyogbXrc3pqVarDMy2LWEZpqLGw/exec";
+const SYNC_CRED_KEY="winter2026_view_cred", SYNC_META_KEY="juku_scheduler_sync";
+const SYNC={cred:null, rev:0, dirty:false, busy:false, timer:null, status:"", conflict:null, applying:false};
+function syncLoadMeta(){ try{ const m=JSON.parse(localStorage.getItem(SYNC_META_KEY)||"null"); if(m){ SYNC.rev=m.rev||0; SYNC.dirty=!!m.dirty; } }catch(_){}
+  try{ const c=JSON.parse(localStorage.getItem(SYNC_CRED_KEY)||"null"); if(c&&c.no&&c.name) SYNC.cred={no:String(c.no),name:String(c.name)}; }catch(_){} }
+function syncSaveMeta(){ try{ localStorage.setItem(SYNC_META_KEY, JSON.stringify({rev:SYNC.rev, dirty:SYNC.dirty})); }catch(_){} }
+async function syncPost(body){
+  const r=await fetch(SYNC_ENDPOINT,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(Object.assign({t:SYNC.cred.no,name:SYNC.cred.name},body))});
+  return r.json();
+}
+function syncHHMM(){ const d=new Date(); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
+function syncSetStatus(msg){ SYNC.status=msg; renderSyncBar(); }
+function renderSyncBar(){
+  const bar=document.getElementById("syncBar"); if(!bar) return;
+  if(!SYNC.cred){
+    bar.innerHTML=`<span class="muted">共有：</span><span class="muted" style="font-size:12px">ログインしていません（このPCだけに保存）</span>
+      <button class="btn small primary" onclick="syncOpenLogin()">講師でログインして共有する</button>`;
+    return;
+  }
+  bar.innerHTML=`<span class="muted">共有：</span><b>${esc(SYNC.cred.name)}</b>
+    <span class="muted" style="font-size:12px">${esc(SYNC.status||"")}${SYNC.dirty?"（未送信の変更あり）":""}</span>
+    <button class="btn small" onclick="syncOpen(true)">共有から読み直す</button>
+    <button class="btn small" onclick="syncImportAnswers(true)">提出回答を取り込む</button>
+    <button class="btn small" onclick="syncLogout()">ログアウト</button>`;
+}
+function esc(v){ return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function syncOpenLogin(){ document.getElementById("syncLoginMsg").textContent=""; document.getElementById("syncLoginModal").classList.add("open"); setTimeout(()=>document.getElementById("syncNo").focus(),50); }
+async function syncLoginSubmit(){
+  const no=document.getElementById("syncNo").value.trim(), name=document.getElementById("syncName").value.trim();
+  const msg=document.getElementById("syncLoginMsg");
+  if(!no||!name){ msg.textContent="番号と氏名を入れてください。"; return; }
+  SYNC.cred={no,name};
+  let res; try{ res=await syncPost({action:"appMeta"}); }catch(e){ SYNC.cred=null; msg.textContent="つながりませんでした。時間をおいてもう一度試してください。"; return; }
+  if(!res.ok){ SYNC.cred=null; msg.textContent=res.error==="not_found"?"番号と氏名が合わないか、講師として登録されていません。":"うまくいきませんでした（"+res.error+"）"; return; }
+  try{ localStorage.setItem(SYNC_CRED_KEY, JSON.stringify(SYNC.cred)); }catch(_){}
+  document.getElementById("syncLoginModal").classList.remove("open");
+  await syncOpen(false);
+}
+function syncLogout(){ askConfirm("共有からログアウトします。これからの変更は、このPCだけに保存されます。よろしいですか？",()=>{
+  SYNC.cred=null; clearTimeout(SYNC.timer); try{ localStorage.removeItem(SYNC_CRED_KEY); }catch(_){} syncSetStatus(""); }); }
+// 共有のデータでこのPCのデータを置き換える（共有への送信はしない）
+function syncApply(text, rev){
+  let payload; try{ payload=JSON.parse(text); }catch(e){ toast("共有のデータを読めませんでした"); return false; }
+  const incoming=payload&&payload.format==="juku_scheduler_backup"?payload.app:payload;
+  if(!incoming||!Array.isArray(incoming.seasons)||!incoming.seasons.length){ toast("共有のデータの形が違います"); return false; }
+  SYNC.applying=true;
+  try{
+    const keep=app&&app.currentId;
+    app=incoming;
+    if(keep&&app.seasons.some(s=>s.id===keep)) app.currentId=keep;
+    if(!app.seasons.some(s=>s.id===app.currentId)) app.currentId=app.seasons[0].id;
+    app.seasons.forEach(se=>migrateData(se.data)); ensureShared(); cleanFlexRefs(); bindState();
+    save(); renderSeasonBar(); renderAll();
+  }finally{ SYNC.applying=false; }
+  SYNC.rev=rev; SYNC.dirty=false; syncSaveMeta();
+  return true;
+}
+// 共有を開く。manual=true は「共有から読み直す」ボタン
+async function syncOpen(manual){
+  if(!SYNC.cred||SYNC.busy) return;
+  SYNC.busy=true; syncSetStatus("共有を読み込み中…");
+  let res;
+  try{ res=await syncPost({action:"appLoad"}); }catch(e){ SYNC.busy=false; syncSetStatus("つながりませんでした（このPCには保存されています）"); return; }
+  SYNC.busy=false;
+  if(!res.ok){ if(res.error==="not_found"){ SYNC.cred=null; try{ localStorage.removeItem(SYNC_CRED_KEY); }catch(_){} toast("番号と氏名が合わないため、ログアウトしました"); syncSetStatus(""); return; }
+    syncSetStatus("読み込めませんでした（"+res.error+"）"); return; }
+  if(!res.rev){   // 共有にまだ何もない → このPCのデータを最初の版として送る
+    SYNC.rev=0; SYNC.dirty=true; syncSaveMeta(); await syncPush(false); await syncImportAnswers(false); return;
+  }
+  if(manual&&SYNC.dirty){
+    askConfirm("このPCには、まだ共有に送っていない変更があります。共有の版を開くと、その変更は消えます。開きますか？",()=>{
+      if(syncApply(res.data,res.rev)){ syncSetStatus(`共有の版を開きました（${res.savedBy} ${res.savedAt}）`); syncImportAnswers(false); } });
+    return;
+  }
+  if(res.rev===SYNC.rev){
+    if(SYNC.dirty) await syncPush(false); else syncSetStatus(`共有と同じです（最後の保存：${res.savedBy} ${res.savedAt}）`);
+  }else if(SYNC.dirty&&SYNC.rev>0){
+    syncShowConflict(res);
+    return;
+  }else{
+    if(syncApply(res.data,res.rev)) syncSetStatus(`共有の版を開きました（最後の保存：${res.savedBy} ${res.savedAt}）`);
+  }
+  await syncImportAnswers(false);
+}
+function syncSchedule(){
+  if(SYNC.applying||!SYNC.cred) return;
+  SYNC.dirty=true; syncSaveMeta(); renderSyncBar();
+  clearTimeout(SYNC.timer); SYNC.timer=setTimeout(()=>syncPush(false),2500);
+}
+async function syncPush(force){
+  if(!SYNC.cred) return;
+  if(SYNC.busy){ clearTimeout(SYNC.timer); SYNC.timer=setTimeout(()=>syncPush(force),1500); return; }
+  SYNC.busy=true; syncSetStatus("共有に保存中…");
+  let res;
+  try{ res=await syncPost({action:"appSave", base:SYNC.rev, force:!!force, data:backupJson()}); }
+  catch(e){ SYNC.busy=false; syncSetStatus("共有に保存できませんでした（このPCには保存されています。次の変更でもう一度送ります）"); return; }
+  SYNC.busy=false;
+  if(res.ok){ SYNC.rev=res.rev; SYNC.dirty=false; syncSaveMeta(); syncSetStatus(`共有に保存 ✓ ${syncHHMM()}`); return; }
+  if(res.error==="conflict"){ syncShowConflict(res); return; }
+  syncSetStatus("共有に保存できませんでした（"+res.error+"）");
+}
+function syncShowConflict(res){
+  SYNC.conflict=res;
+  document.getElementById("syncConflictMsg").textContent=`共有のデータは、${res.savedBy||"だれか"}さんが ${res.savedAt||""} に保存した版になっています。このPCには、その版より前のデータに加えた変更があります。`;
+  document.getElementById("syncConflictModal").classList.add("open");
+  syncSetStatus("ほかの人の保存とぶつかりました");
+}
+async function syncResolve(which){
+  document.getElementById("syncConflictModal").classList.remove("open");
+  if(which==="mine"){ await syncPush(true); return; }
+  let res; try{ res=await syncPost({action:"appLoad"}); }catch(e){ syncSetStatus("つながりませんでした"); return; }
+  if(res.ok&&res.rev&&syncApply(res.data,res.rev)){ syncSetStatus(`共有の版を開きました（${res.savedBy} ${res.savedAt}）`); await syncImportAnswers(false); }
+}
+// 画面に戻ったとき：未送信の変更がなく、共有が新しくなっていれば読み直す
+async function syncCheckRemote(){
+  if(!SYNC.cred||SYNC.busy||SYNC.dirty) return;
+  let res; try{ res=await syncPost({action:"appMeta"}); }catch(e){ return; }
+  if(res.ok&&res.rev!==SYNC.rev) await syncOpen(false); else await syncImportAnswers(false);
+}
+// 提出回答の取り込み：提出日時が前回と違う人だけ、登校（出勤）可能時間を上書きする
+function syncNorm(v){ return String(v==null?"":v).normalize("NFKC").replace(/\s+/g,""); }
+async function syncImportAnswers(manual){
+  if(!SYNC.cred) return;
+  let res; try{ res=await syncPost({action:"overview"}); }catch(e){ if(manual) toast("提出回答を読めませんでした"); return; }
+  if(!res.ok){ if(manual) toast("提出回答を読めませんでした（"+res.error+"）"); return; }
+  const d=state;
+  if(d.mode==="weekly"||d.startDate!==res.start||(d.weeks||1)!==res.weeks){
+    if(manual) toast(`このシーズン（開始日 ${d.startDate}・${d.weeks}週）は、提出回答の期間（開始日 ${res.start}・${res.weeks}週）と違うため取り込みません`);
+    return;
+  }
+  if(!d.answerSync) d.answerSync={};
+  const sByName={}; d.students.forEach(s=>sByName[syncNorm(s.name)]=s);
+  const komaIds=(res.komas&&res.komas.length?res.komas:d.komas.map(k=>k.id)), dows=(res.dows&&res.dows.length?res.dows:d.openDows);   // 受け口の曜日・コマで読む（開校曜日の設定に左右されない）
+  const toAvail=(marks)=>{ const av={}; for(let w=0;w<res.weeks;w++) dows.forEach(dd=>komaIds.forEach(k=>{
+    const key=`${w}_${dd}_${k}`, v=marks[key]; if(v==="x") return; av[key]=(v==="t"||v==="q")?2:true; })); return av; };
+  const changed=[], unknown=[];
+  res.people.forEach(p=>{
+    if(!p.submitted) return;
+    const key=syncNorm(p.name);
+    if(d.answerSync[key]===p.at) return;
+    if(p.grade==="講師"){
+      const t=d.teachers.find(t=>key.startsWith(syncNorm(t.name)));
+      if(!t){ unknown.push(p.name+"先生"); return; }
+      d.teacherAvailability[t.id]=toAvail(p.marks||{});
+      changed.push(t.name+"先生");
+    }else{
+      const s=sByName[key];
+      if(!s){ unknown.push(p.name); return; }
+      d.availability[s.id]=toAvail(p.marks||{}); s.submitted=true;
+      changed.push(s.name);
+    }
+    d.answerSync[key]=p.at;
+  });
+  if(changed.length){
+    save(); renderAll();
+    toast(`提出回答を取り込みました（${changed.length}人：${changed.slice(0,6).join("、")}${changed.length>6?" ほか":""}）`);
+  }else if(manual) toast("新しい提出回答はありません");
+  if(unknown.length&&manual) toast("アプリにいない人の回答がありました："+unknown.join("、"));
+}
+window.addEventListener("focus",()=>{ syncCheckRemote(); });
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") syncCheckRemote(); });
 
 /* ---------- 通知・確認（サンドボックスでも動くよう自前実装） ---------- */
 // 予期しないエラーを画面に出す（「ボタンが反応しない」の原因究明用）
@@ -1840,6 +2033,11 @@ function renderViolations(res){
 }
 /* 更新履歴（新しい順。開発日誌スタイル。リリース時にその日のエントリへ追記する） */
 const CHANGELOG=[
+ {d:"2026-12-08",h:"講師どうしでデータを共有",items:[
+  "講師の番号と氏名でログインすると、アプリのデータを冬期講習の受け口（提出回答のスプレッドシート）に保存し、ほかのPCでも同じデータを開けるようにした。変更は数秒後に自動で送る。",
+  "ほかの人が先に保存していたときは上書きせず、「共有の版を開く」か「自分の版で上書き」かを選ぶ画面を出す。",
+  "アプリを開いたときと画面に戻ったときに、生徒・講師の提出回答を読み、提出日時が前回取り込んだときと違う人だけ、登校（出勤）可能時間を上書きする。出し直しがない人の手直しは残る。",
+ ]},
  {d:"2026-07-21",h:"グレー枠にも置けるように",items:[
   "編集済みファイルが担当の人から無事届いて反映。",
   "「保存した履歴を表示すると、かけもちコマが埋まっていないアラートが消えちゃうんだけど」→ バグ修正。かけもちの割り当て自体は履歴に保存されていたが、不足の警告文は保存対象外で空になっていた。保存された配置から過不足を数え直すようにして、履歴を呼び出しても警告が正しく出るように。ついでに、コマを手で動かした後も同じ点検が走るようにして、古い警告が残ったり消えたりしないよう直した。",
@@ -2849,4 +3047,5 @@ function renderAll(){ renderConfig(); renderTeachers(); renderStudents(); render
 buildNav(); loadApp(); renderSeasonBar(); renderAll(); showPanel("config");
 document.getElementById("importFile").addEventListener("change",e=>{ if(e.target.files[0]) importBackup(e.target.files[0]); e.target.value=""; });
 initBackupDir();
+syncLoadMeta(); renderSyncBar(); if(SYNC.cred) syncOpen(false);
 </script>

@@ -6,6 +6,10 @@
  *   POST {action:"get", t:<生徒番号>, name:<氏名>}    番号と氏名が名簿と合えば、学年と提出済みの内容を返す
  *   POST {action:"overview", t, name}   講師だけ。全員の提出状況と、ユニットの組み合わせを返す（view.html が表にする）
  *   POST {action:"save", t:<生徒番号>, name:<氏名>, ...}  合えば予定を保存する（同じ番号なら上書き）
+ *   POST {action:"appLoad", t, name}    講師だけ。時間割アプリ（index.html）の共有データを返す
+ *   POST {action:"appMeta", t, name}    講師だけ。共有データの版の番号と、保存した人・日時だけを返す
+ *   POST {action:"appSave", t, name, base:<読んだ版>, data:<JSON文字列>, force}
+ *                                       講師だけ。共有データを保存する。base が今の版と違えば保存せず conflict を返す（force で上書き）
  * 氏名はURLに載せないため、どちらもPOSTで受けます。
  *
  * このスクリプトは、回答を溜めるスプレッドシートの「拡張機能 > Apps Script」に貼ります。
@@ -21,6 +25,7 @@ const CONFIG = {
   SUBJECTS: ['英', '国', '数', '理', '社', '小論文', 'その他'],
   MEMO_MAX: 500,
   MAX_BODY: 30000,
+  APP_MAX_BODY: 3000000,   // 時間割アプリの共有データ（appSave）だけはこの大きさまで受ける
   ROSTER: '名簿',   // 列: 合言葉（=生徒番号） / 生徒ID / 氏名 / 学年
   ANSWERS: '回答',   // 生徒ごとの最新の1行（提出し直すと上書き）
   HISTORY: '履歴',   // 提出のたびに1行足す（上書きしない）
@@ -28,6 +33,8 @@ const CONFIG = {
   UNITS: 'ユニット', // 列: 講師（苗字） / 科目 / メンバー（名簿の氏名を「、」でつなぐ） / メモ。担当が手で直す。view.html の「ユニット別」が読む
   ABBR: '略称',      // 列: 氏名 / 1文字。ユニット別の表で、×のマスに出す1文字（時間割アプリと同じ字）
   START: '2026-12-20', // 1週目の日曜日（日付の見出し用）
+  APP: 'アプリ保存',  // 時間割アプリの共有データ。1行目＝版の番号・保存日時・保存した人・文字数、2行目から＝圧縮したデータ（手で触らない）
+  APP_CHUNK: 40000,   // 1セルに入れる文字数（セルの上限は5万字）
 };
 const ANSWER_HEADERS = ['合言葉', '氏名', '学年', '提出日時', '科目', '予定(JSON)', '補足', '保護者確認', '提出回数', '締切後'];
 const HISTORY_HEADERS = ['提出日時', '合言葉', '氏名', '学年', '科目', '予定(JSON)', '補足', '保護者確認', '締切後', '入力者'];
@@ -60,10 +67,11 @@ function doPost(e) {
   try {
     lock.waitLock(20000);
     const raw = (e && e.postData && e.postData.contents) || '';
-    if (raw.length > CONFIG.MAX_BODY) return json_({ ok: false, error: 'too_large' });
+    if (raw.length > CONFIG.APP_MAX_BODY) return json_({ ok: false, error: 'too_large' });
     let body;
     try { body = JSON.parse(raw); } catch (_) { return json_({ ok: false, error: 'bad_request' }); }
     if (!body || typeof body !== 'object') return json_({ ok: false, error: 'bad_request' });
+    if (body.action !== 'appSave' && raw.length > CONFIG.MAX_BODY) return json_({ ok: false, error: 'too_large' });
     let token = normalize_(body.t);
     let member = TOKEN_RE.test(token) ? findMember_(token, body.name) : null;
     if (!member) return json_({ ok: false, error: 'not_found' });
@@ -89,6 +97,12 @@ function doPost(e) {
     if (body.action === 'overview') {
       if (member.grade !== TEACHER) return json_({ ok: false, error: 'not_found' });   // 講師だけが見られる
       return json_(overviewData_());
+    }
+    if (body.action === 'appLoad' || body.action === 'appMeta' || body.action === 'appSave') {
+      if (member.grade !== TEACHER) return json_({ ok: false, error: 'not_found' });   // 講師だけ
+      if (body.action === 'appLoad') return json_(appLoad_(true));
+      if (body.action === 'appMeta') return json_(appLoad_(false));
+      return json_(appSave_(body, member, now));
     }
     if (body.action !== 'save') return json_({ ok: false, error: 'bad_request' });
 
@@ -285,6 +299,64 @@ function abbrData_(ss) {
     if (n && a) out[n] = a.charAt(0);
   });
   return out;
+}
+
+/* ---------- 時間割アプリの共有データ ---------- */
+// 「アプリ保存」シート：A1=版の番号 B1=保存日時 C1=保存した人 D1=元の文字数、A2から下=gzip→base64 を40000字ずつ。
+// base64 は + や = で始まることがあり、数式と取られないよう各セルの頭に "c" を付ける
+function appSheet_() {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(CONFIG.APP);
+  if (!sh) {
+    sh = ss.insertSheet(CONFIG.APP);
+    sh.getRange('A:D').setNumberFormat('@');
+    sh.getRange(1, 1, 1, 4).setValues([['0', '', '', '0']]);
+    sh.hideSheet();
+  }
+  return sh;
+}
+
+function appMetaOf_(sh) {
+  const h = sh.getRange(1, 1, 1, 4).getValues()[0];
+  return { rev: Number(h[0]) || 0, savedAt: String(h[1] || ''), savedBy: String(h[2] || '') };
+}
+
+function appLoad_(withData) {
+  const sh = appSheet_();
+  const out = appMetaOf_(sh);
+  out.ok = true;
+  if (withData) {
+    out.data = null;
+    const last = sh.getLastRow();
+    if (out.rev > 0 && last >= 2) {
+      const b64 = sh.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return String(r[0]).slice(1); }).join('');
+      const blob = Utilities.newBlob(Utilities.base64Decode(b64), 'application/x-gzip');
+      out.data = Utilities.ungzip(blob).getDataAsString('UTF-8');
+    }
+  }
+  return out;
+}
+
+function appSave_(body, member, now) {
+  if (typeof body.data !== 'string' || !body.data) return fail_('bad_request');
+  let parsed;
+  try { parsed = JSON.parse(body.data); } catch (_) { return fail_('bad_request'); }
+  if (!parsed || !parsed.app || !Array.isArray(parsed.app.seasons)) return fail_('bad_request');
+  const sh = appSheet_();
+  const meta = appMetaOf_(sh);
+  if (body.force !== true && Number(body.base) !== meta.rev) {
+    return { ok: false, error: 'conflict', rev: meta.rev, savedAt: meta.savedAt, savedBy: meta.savedBy };
+  }
+  const gz = Utilities.gzip(Utilities.newBlob(body.data, 'application/json'));
+  const b64 = Utilities.base64Encode(gz.getBytes());
+  const rows = [];
+  for (let i = 0; i < b64.length; i += CONFIG.APP_CHUNK) rows.push(['c' + b64.slice(i, i + CONFIG.APP_CHUNK)]);
+  const rev = meta.rev + 1;
+  const when = Utilities.formatDate(now, 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss');
+  if (sh.getLastRow() >= 2) sh.getRange(2, 1, sh.getLastRow() - 1, 1).clearContent();
+  sh.getRange(2, 1, rows.length, 1).setNumberFormat('@').setValues(rows);
+  sh.getRange(1, 1, 1, 4).setValues([[String(rev), when, member.name, String(body.data.length)]]);
+  return { ok: true, rev: rev, savedAt: when, savedBy: member.name };
 }
 
 /* ---------- 一覧シート（全員の予定を1枚で見る） ---------- */
