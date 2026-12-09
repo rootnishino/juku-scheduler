@@ -116,6 +116,8 @@
   .stage-chip .cnt{opacity:.7;font-weight:400}
   .stage-chip .opt{opacity:.85;font-weight:600;color:#2f6df6}
   .stage-chip.optonly{border-style:dashed;opacity:.85}
+  #sessActs{display:none;gap:6px;align-items:center}
+  #stageTray.armed #sessActs{display:inline-flex}
   #chipTip{position:fixed;display:none;z-index:60;max-width:340px;background:#fff;border:1px solid var(--line);
     border-radius:8px;box-shadow:0 6px 20px rgba(20,28,40,.18);padding:8px 10px;font-size:13px;line-height:1.5;pointer-events:none}
   [data-sess]{cursor:grab}
@@ -2033,6 +2035,10 @@ function renderViolations(res){
 }
 /* 更新履歴（新しい順。開発日誌スタイル。リリース時にその日のエントリへ追記する） */
 const CHANGELOG=[
+ {d:"2026-12-09",h:"全体時間割からユニットの回数を変える",items:[
+  "「全体時間割のほうでコマを消したり複製したりして、それがユニットの回数に反映される」→ コマを選ぶと待機エリアに「⧉ 複製（回数＋1）」「🗑 このコマを消す（回数−1）」が出る。消すとユニットの回数が1減り、複製すると1増えて待機エリアにコマが1つ入る。Deleteキーでも消せる。Ctrl+Zで戻せる。",
+  "回数に幅があるユニットは、下限と上限の両方を1ずつ動かす。1回より少なくはしない。",
+ ]},
  {d:"2026-12-08",h:"講師どうしでデータを共有",items:[
   "講師の番号と氏名でログインすると、アプリのデータを冬期講習の受け口（提出回答のスプレッドシート）に保存し、ほかのPCでも同じデータを開けるようにした。変更は数秒後に自動で送る。",
   "ほかの人が先に保存していたときは上書きせず、「共有の版を開く」か「自分の版で上書き」かを選ぶ画面を出す。",
@@ -2490,6 +2496,8 @@ function renderTray(){
     return `<span class="stage-chip${sel}${optOnly?" optonly":""}" draggable="true" data-tray-unit="${uid}" style="background:${bg};border-left:3px solid ${bd}">${shortCode(u.subject)} <span class="cnt">${cnt}</span></span>`;
   }).join("");
   tray.innerHTML=`<b style="font-size:12px">🧺 待機エリア</b>`+
+    `<span id="sessActs"><button class="btn small" data-sess-act="dup" title="選んだコマと同じユニットのコマを待機エリアに1つ増やし、ユニットの回数を1増やします">⧉ 複製（回数＋1）</button>`+
+    `<button class="btn small danger" data-sess-act="del" title="選んだコマを消し、ユニットの回数を1減らします（Deleteキーでも可）">🗑 このコマを消す（回数−1）</button></span>`+
     (chips||`<span class="muted" style="font-size:12px">未配置・退避コマはありません</span>`)+
     `<span class="muted" style="font-size:11px;margin-left:auto">チップをクリック/ドラッグ→マスへ配置｜グリッドのコマを選択してここをクリック（またはドラッグ）で退避${hasOpt?"｜<b>+n</b>＝最大回数までの追加分（置かなくてもOK）":""}</span>`;
 }
@@ -2542,6 +2550,32 @@ function evacuateSession(unitId,fromKey){
   if(s.pinned){ if(u.pins&&u.pins[fromKey]){ delete u.pins[fromKey]; save(); } toast("📌固定を解除して退避しました"); }
   removePlace(idx,lastResult.occ);
   (lastResult.staged=lastResult.staged||[]).push({unitId,keep});
+  return true;
+}
+
+/* ---------- 全体時間割からユニットの回数を変える（コマを消す＝−1／複製＝＋1） ----------
+   回数に幅があるユニットは、下限と上限の両方を同じだけ動かす。1回より少なくはしない。 */
+function deleteSessionKoma(unitId,fromKey){
+  if(isWeekly()){ toast("通常授業では回数は週1回で固定です"); return false; }
+  const idx=findSessIdx(unitId,fromKey); if(idx<0) return false;
+  const u=state.units.find(x=>x.id===unitId); if(!u) return false;
+  if(u.komaMin<=1){ toast(`「${u.subject}」は回数が1回なので、これ以上減らせません。ユニットごと消すときはユニット画面から削除してください`); return false; }
+  pushUndo(`「${u.subject}」のコマを消す（回数−1）`);
+  if(u.pins&&u.pins[fromKey]) delete u.pins[fromKey];
+  removePlace(idx,lastResult.occ);
+  u.komaMin--; u.komaMax=Math.max(u.komaMin,u.komaMax-1);
+  save(); if(typeof renderUnits==="function") renderUnits();
+  toast(`「${u.subject}」のコマを消しました。回数は ${u.komaMin===u.komaMax?u.komaMin:u.komaMin+"〜"+u.komaMax} 回になりました`);
+  return true;
+}
+function duplicateSessionKoma(unitId){
+  if(isWeekly()){ toast("通常授業では回数は週1回で固定です"); return false; }
+  const u=state.units.find(x=>x.id===unitId); if(!u) return false;
+  pushUndo(`「${u.subject}」のコマを複製（回数＋1）`);
+  u.komaMin++; u.komaMax++;
+  if(!lastResult.manual) (lastResult.staged=lastResult.staged||[]).push({unitId,keep:{pinned:false,extra:[]}}); // 手動モードは📌固定の数から自動で待機分が出る
+  save(); if(typeof renderUnits==="function") renderUnits();
+  toast(`「${u.subject}」を1コマ増やしました（回数 ${u.komaMin===u.komaMax?u.komaMin:u.komaMin+"〜"+u.komaMax} 回）。待機エリアから好きなマスへ置いてください`);
   return true;
 }
 
@@ -2678,6 +2712,12 @@ function afterManualEdit(){
   window.addEventListener("scroll",hideChipTip,{passive:true});
   tray.addEventListener("click",e=>{
     hideChipTip();
+    const act=e.target.closest("[data-sess-act]");
+    if(act){ if(!selInfo||selInfo.type!=="sess") return;
+      const info=selInfo; clearSel();
+      if(act.dataset.sessAct==="del"){ if(deleteSessionKoma(info.unitId,info.fromKey)) afterManualEdit(); }
+      else if(duplicateSessionKoma(info.unitId)){ afterManualEdit(); selectTray(info.unitId); }
+      return; }
     const chip=e.target.closest("[data-tray-unit]");
     if(chip){
       const uid=chip.dataset.trayUnit;
@@ -2687,7 +2727,11 @@ function afterManualEdit(){
     if(selInfo&&selInfo.type==="sess"){ const info=selInfo; clearSel();
       if(evacuateSession(info.unitId,info.fromKey)) afterManualEdit(); return; }
   });
-  document.addEventListener("keydown",e=>{ if(e.key==="Escape"){ clearSel(); if(dragInfo){ endDragPaint(); dragInfo=null; } } });
+  document.addEventListener("keydown",e=>{ if(e.key==="Escape"){ clearSel(); if(dragInfo){ endDragPaint(); dragInfo=null; } }
+    if((e.key==="Delete"||e.key==="Backspace")&&selInfo&&selInfo.type==="sess"){
+      const t=e.target; if(t&&/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      e.preventDefault(); const info=selInfo; clearSel();
+      if(deleteSessionKoma(info.unitId,info.fromKey)) afterManualEdit(); } });
   // ドラッグ（従来どおり）＋トレイ対応
   wo.addEventListener("dragstart",e=>{
     const el=e.target.closest("[data-sess]"); if(!el||!lastResult){ e.preventDefault(); return; }
