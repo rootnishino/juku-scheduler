@@ -132,6 +132,8 @@
   #weeksOut.mv-active td[data-cell]:not(.mv-target):not(.drop-na){background:#f6f7f9}
   td.mv-target{background:#b9efcc !important;outline:3px solid #12924a;outline-offset:-3px;cursor:pointer}
   td.mv-target:hover{background:#8fe3ae !important}
+  td.mv-target [data-sess]{background:#b9efcc !important;border-left-color:#12924a !important;opacity:1 !important}
+  td.mv-target:hover [data-sess]{background:#8fe3ae !important}
   .avail-grid th.dow{cursor:pointer}
   .muted{color:var(--muted)}
   .pill{font-size:11px;padding:1px 7px;border-radius:20px;background:var(--chip)}
@@ -313,7 +315,7 @@
         <button class="btn small" id="vw-person" onclick="setResultView('person')">個人時間割</button>
         <select id="personSel" style="width:auto;display:none" onchange="renderResultOutput()"></select>
       </div>
-      <p class="hint" style="margin:8px 0 0">コマを<b>クリック</b>すると、講師と生徒全員が出席できるマスが<b style="color:#12924a">緑</b>で光ります。緑のマスをクリックすると移動します。移動先に同じ講師のコマや、同じ生徒の別の授業があれば、そのコマは待機エリアへ押し出されます。元のコマや緑以外の場所をクリックすると取り消し。待機エリアのチップを選んだときも同じです。コマを<b>ドラッグ</b>した場合は、グレーの斜線のマス（条件違反あり）にも置けます。<b>Ctrl+Z（Macは⌘Z）</b>で直前の操作を取り消せます。</p>
+      <p class="hint" style="margin:8px 0 0">コマを<b>クリック</b>すると、講師と生徒全員が出席できるマスが<b style="color:#12924a">緑</b>で光ります。緑のマスをクリックすると移動します。移動先に同じ講師のコマや、同じ生徒の別の授業があれば、そのコマは待機エリアへ押し出されます。中にコマがあるマスも、緑ならそのまま移動先にできます。緑以外の場所をクリックすると取り消し（元のコマをもう一度クリックしても選んだまま）。待機エリアのチップを選んだときも同じです。コマを<b>ドラッグ</b>した場合は、グレーの斜線のマス（条件違反あり）にも置けます。<b>Ctrl+Z（Macは⌘Z）</b>で直前の操作を取り消せます。</p>
     </div>
     <div id="stageTray" style="display:none"></div>
     <div id="weeksOut"></div>
@@ -2045,6 +2047,8 @@ const CHANGELOG=[
   "「すでに他のユニットが入ってるコマも移動先の対象になって、移動させたら入っているのは避難枠に押し出される」→ 全体時間割で、同じ講師の別ユニットが入っているマスもオレンジの点線で移動先として表示する。そこへドラッグ（またはクリック）すると、入っていたコマは待機エリアへ移り、動かしたコマが入る。待機エリアのチップから置くときも同じ。",
   "押し出されたコマが📌固定だった場合は、固定を外して待機エリアへ入れる。Ctrl+Z 1回で、移動と押し出しの両方が元に戻る。",
   "「ドラッグ先は講師と生徒全員が出席できるところがわかりやすくなってほしい」→ 移動先の色を分けた。講師と生徒全員が出席できる空きマスは緑の実線と緑の背景。押し出し先は紫の点線にし、押し出したあと全員が出席できるマスは背景も緑にする。条件違反があるマスは、空きマスならグレーの斜線、押し出し先なら紫の点線のみ。説明文に色の見本を付けた。押し出し先の枠は、メンバーが重なるコマのハイライト（オレンジ枠）と見分けられるよう、オレンジから紫に変えた。",
+  "「他のコマが入っている時間も緑扱いにしてほしい」→ 中にコマがあるマスも移動先にはなっていたが、中のコマが元の色のままで緑に見えにくかった。選んでいる間は、緑のマスの中のコマも緑で塗るようにした。同じユニットがすでに入っている時間と、同じ日にすでに2回入っている日は、これまでどおり緑にしない。",
+  "「元のコマクリックしたらキャンセルはやっぱりしなくていい」→ 選んだあとに元のコマをもう一度クリックしても、選んだままにする。取り消しは、緑以外の場所のクリックかEscキー。",
   "「色は分かりにくいな。コマをクリックで選択→参加者全員が参加できるところがはっきりハイライトされ、クリックすると移動（元のコマや枠外をクリックするとキャンセル）→移動先に他のコマや同じ生徒の別の授業があれば押しのけられる」→ 選択と移動を作り直した。コマ（または待機エリアのチップ）を選ぶと、講師と生徒全員が出席できるマスだけが緑で光り、ほかのコマは薄くなる。緑のマスをクリックすると移動し、そこにあった同じ講師のコマと、メンバーが重なる別の授業は待機エリアへ押し出す。かけもちで入っているだけの生徒は、その授業から外す。元のコマ、緑以外の場所、時間割の外のどこをクリックしても取り消し。前の版の色分け（紫の点線など）はやめた。ドラッグでは、これまでどおりグレーの斜線のマス（条件違反あり）にも置ける。",
   "「押し出しのメッセージが出るだけで、同じ時間の大川の授業との競合が報告されない」→ 押し出しの知らせが、移動先の条件違反（生徒が同じ時間に別の授業に入っている、など）の警告を上書きしていた。両方をまとめて6秒表示するよう直した。チェック結果の一覧には、直す前から載っていた。",
  ]},
@@ -2752,9 +2756,11 @@ function afterManualEdit(){
       if(moveWithBumps(info.unitId,info.type==="sess"?info.fromKey:null,td.dataset.cell,info.keep,plan)) afterManualEdit();
       return;
     }
+    // 選択中に元のコマ（そのマス）をクリックしても何もしない
+    if(selInfo&&selInfo.type==="sess"&&((el&&el.dataset.sess===selInfo.sessKey)||(!el&&td&&td.dataset.cell===selInfo.fromKey&&td.dataset.tid===selInfo.teacherId))) return;
     if(el){
       const key=el.dataset.sess;
-      if(selInfo) clearSel(); // 選択中に元のコマや緑以外のコマをクリック → 取り消し
+      if(selInfo) clearSel(); // 選択中に緑以外のコマをクリック → 取り消し
       else selectSess(key);
       return;
     }
