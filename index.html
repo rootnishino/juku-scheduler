@@ -124,11 +124,13 @@
   [data-sess].dragging{opacity:.45}
   [data-sess].hl-unit{box-shadow:0 0 0 2px var(--accent);border-radius:6px}
   [data-sess].hl-member{box-shadow:0 0 0 2px var(--warn);border-radius:6px}
-  td.drop-ok{outline:2px dashed var(--accent);outline-offset:-3px;background:#f4f8ff}
+  td.drop-ok{outline:2px solid #1e9e55;outline-offset:-2px;background:#dff5e7}
   td.drop-na{background:repeating-linear-gradient(45deg,#eef0f3,#eef0f3 6px,#e4e7ec 6px,#e4e7ec 12px)}
   td.drop-na [data-sess]{opacity:.4}
-  td.drop-bump{outline:2px dashed #c47b00;outline-offset:-3px;background:#fff4e0}
+  td.drop-bump{outline:2px dashed #8a4fd6;outline-offset:-3px;background:#f1eef6}
+  td.drop-bump.bump-ok{background:#dff5e7}
   td.drop-bump [data-sess]{opacity:.55}
+  .drop-legend{display:inline-block;width:14px;height:10px;vertical-align:middle;margin:0 2px 0 6px;border-radius:2px}
   .avail-grid th.dow{cursor:pointer}
   .muted{color:var(--muted)}
   .pill{font-size:11px;padding:1px 7px;border-radius:20px;background:var(--chip)}
@@ -310,7 +312,7 @@
         <button class="btn small" id="vw-person" onclick="setResultView('person')">個人時間割</button>
         <select id="personSel" style="width:auto;display:none" onchange="renderResultOutput()"></select>
       </div>
-      <p class="hint" style="margin:8px 0 0">コマを<b>クリック</b>＝同じユニット（青枠）・メンバーが重なるコマ（オレンジ枠）をハイライト／コマを<b>ドラッグ</b>＝移動。置けないマスはグレーになります（ユニット別・全体時間割ビューで有効）。待機エリアのチップを選んだときも同じようにハイライトされます。<b>Ctrl+Z（Macは⌘Z）</b>で直前の操作を取り消せます。</p>
+      <p class="hint" style="margin:8px 0 0">コマを<b>クリック</b>＝同じユニット（青枠）・メンバーが重なるコマ（オレンジ枠）をハイライト／コマを<b>ドラッグ</b>＝移動。移動先の色：<span class="drop-legend" style="background:#dff5e7;outline:2px solid #1e9e55;outline-offset:-2px"></span>講師と生徒全員が出席できる空きマス<span class="drop-legend" style="background:#dff5e7;outline:2px dashed #8a4fd6;outline-offset:-2px"></span>全員出席できる（入っているコマは待機エリアへ押し出し）<span class="drop-legend" style="background:#f1eef6;outline:2px dashed #8a4fd6;outline-offset:-2px"></span>押し出せば置けるが条件違反あり<span class="drop-legend" style="background:repeating-linear-gradient(45deg,#eef0f3,#eef0f3 3px,#e4e7ec 3px,#e4e7ec 6px)"></span>置けるが条件違反あり（全体時間割ビューで有効）。待機エリアのチップを選んだときも同じようにハイライトされます。<b>Ctrl+Z（Macは⌘Z）</b>で直前の操作を取り消せます。</p>
     </div>
     <div id="stageTray" style="display:none"></div>
     <div id="weeksOut"></div>
@@ -2041,6 +2043,7 @@ const CHANGELOG=[
  {d:"2026-12-11",h:"埋まっているマスへも動かせるように",items:[
   "「すでに他のユニットが入ってるコマも移動先の対象になって、移動させたら入っているのは避難枠に押し出される」→ 全体時間割で、同じ講師の別ユニットが入っているマスもオレンジの点線で移動先として表示する。そこへドラッグ（またはクリック）すると、入っていたコマは待機エリアへ移り、動かしたコマが入る。待機エリアのチップから置くときも同じ。",
   "押し出されたコマが📌固定だった場合は、固定を外して待機エリアへ入れる。Ctrl+Z 1回で、移動と押し出しの両方が元に戻る。",
+  "「ドラッグ先は講師と生徒全員が出席できるところがわかりやすくなってほしい」→ 移動先の色を分けた。講師と生徒全員が出席できる空きマスは緑の実線と緑の背景。押し出し先は紫の点線にし、押し出したあと全員が出席できるマスは背景も緑にする。条件違反があるマスは、空きマスならグレーの斜線、押し出し先なら紫の点線のみ。説明文に色の見本を付けた。押し出し先の枠は、メンバーが重なるコマのハイライト（オレンジ枠）と見分けられるよう、オレンジから紫に変えた。",
   "「押し出しのメッセージが出るだけで、同じ時間の大川の授業との競合が報告されない」→ 押し出しの知らせが、移動先の条件違反（生徒が同じ時間に別の授業に入っている、など）の警告を上書きしていた。両方をまとめて6秒表示するよう直した。チェック結果の一覧には、直す前から載っていた。",
  ]},
  {d:"2026-12-09",h:"全体時間割からユニットの回数を変える",items:[
@@ -2389,7 +2392,7 @@ function beginDrag(el){
   return true;
 }
 function endDragPaint(){
-  document.querySelectorAll('#weeksOut .drop-ok,#weeksOut .drop-na,#weeksOut .drop-bump').forEach(td=>td.classList.remove("drop-ok","drop-na","drop-bump"));
+  document.querySelectorAll('#weeksOut .drop-ok,#weeksOut .drop-na,#weeksOut .drop-bump').forEach(td=>td.classList.remove("drop-ok","drop-na","drop-bump","bump-ok"));
   document.querySelectorAll('#weeksOut .dragging').forEach(el=>el.classList.remove("dragging"));
 }
 // 実際の移動（かけもち生徒は移動先で不成立なら外して警告）
@@ -2568,15 +2571,22 @@ function occupantIdx(key,teacherId,exceptUnitId){
     const u2=state.units.find(x=>x.id===s.unitId); return !!u2&&u2.teacherId===teacherId; });
 }
 // 押し出せば置けるマスの集合（机が同じ講師の別ユニットで埋まっているマスだけ。同じ日の回数の上限は守る）
+// set.ok には、押し出したあと講師と生徒全員が出席でき、ほかの条件も満たすマスを入れる
 function computeBumpable(unitId,excludeKey){
-  const occ=lastResult.occ; const u=state.units.find(x=>x.id===unitId); const set=new Set(); if(!u) return set;
-  let exDay=null; if(excludeKey){ const [fw,fd,fk]=excludeKey.split("_").map(Number); exDay=slotOf(fw,fd,fk).dayId; }
-  for(const sl of buildTimeline()){ const key=sl.w+"_"+sl.d+"_"+sl.k;
-    if(key===excludeKey||deskFree(occ,key,u.teacherId)) continue;
-    if(occupantIdx(key,u.teacherId,u.id)<0) continue;
-    const sd=sameDayCount(occ,u.id,sl.dayId)-(exDay!==null&&exDay===sl.dayId?1:0);
-    if(sd>=SAMEDAY_MAX) continue;
-    set.add(key); }
+  const occ=lastResult.occ; const u=state.units.find(x=>x.id===unitId); const set=new Set(); set.ok=new Set(); if(!u) return set;
+  const take=(idx)=>{ const s=occ.sessions[idx]; const k={unitId:s.unitId,w:s.slot.w,d:s.slot.d,k:s.slot.k,pinned:!!s.pinned,extra:(s.extra||[]).slice()}; removePlace(idx,occ); return k; };
+  const put=(k)=>{ const uu=state.units.find(x=>x.id===k.unitId); applyPlace(uu,slotOf(k.w,k.d,k.k),occ);
+    const ns=occ.sessions[occ.sessions.length-1]; if(k.pinned) ns.pinned=true; if(k.extra.length) ns.extra=k.extra; };
+  let mv=null; if(excludeKey){ const i=findSessIdx(unitId,excludeKey); if(i>=0) mv=take(i); } // 動かすコマは元の位置から外して数える
+  try{
+    for(const sl of buildTimeline()){ const key=sl.w+"_"+sl.d+"_"+sl.k;
+      if(key===excludeKey||deskFree(occ,key,u.teacherId)) continue;
+      const oi=occupantIdx(key,u.teacherId,u.id); if(oi<0) continue;
+      if(sameDayCount(occ,u.id,sl.dayId)>=SAMEDAY_MAX) continue;
+      set.add(key);
+      const kept=take(oi); if(canPlace(u,sl,occ)) set.ok.add(key); put(kept);
+    }
+  } finally { if(mv) put(mv); }
   return set;
 }
 // 入っていたコマを待機エリアへ出してから、動かすコマ（fromKey=null なら待機エリアから）を置く。Ctrl+Z 1回で両方戻る
@@ -2671,7 +2681,7 @@ function paintTargets(valid,teacherId,placeable,bump){
   document.querySelectorAll('#weeksOut td[data-cell]').forEach(td=>{
     const key=td.dataset.cell; const teacherOk=!td.dataset.tid||td.dataset.tid===teacherId;
     if(!teacherOk) return;
-    if(bump&&td.dataset.tid&&bump.has(key)){ td.classList.add("drop-bump"); return; }
+    if(bump&&td.dataset.tid&&bump.has(key)){ td.classList.add("drop-bump"); if(bump.ok&&bump.ok.has(key)) td.classList.add("bump-ok"); return; }
     if(valid.has(key)) td.classList.add("drop-ok");
     else if(!placeable||placeable.has(key)) td.classList.add("drop-na");
   });
