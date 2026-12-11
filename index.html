@@ -127,6 +127,8 @@
   td.drop-ok{outline:2px dashed var(--accent);outline-offset:-3px;background:#f4f8ff}
   td.drop-na{background:repeating-linear-gradient(45deg,#eef0f3,#eef0f3 6px,#e4e7ec 6px,#e4e7ec 12px)}
   td.drop-na [data-sess]{opacity:.4}
+  td.drop-bump{outline:2px dashed #c47b00;outline-offset:-3px;background:#fff4e0}
+  td.drop-bump [data-sess]{opacity:.55}
   .avail-grid th.dow{cursor:pointer}
   .muted{color:var(--muted)}
   .pill{font-size:11px;padding:1px 7px;border-radius:20px;background:var(--chip)}
@@ -2035,6 +2037,10 @@ function renderViolations(res){
 }
 /* 更新履歴（新しい順。開発日誌スタイル。リリース時にその日のエントリへ追記する） */
 const CHANGELOG=[
+ {d:"2026-12-11",h:"埋まっているマスへも動かせるように",items:[
+  "「すでに他のユニットが入ってるコマも移動先の対象になって、移動させたら入っているのは避難枠に押し出される」→ 全体時間割で、同じ講師の別ユニットが入っているマスもオレンジの点線で移動先として表示する。そこへドラッグ（またはクリック）すると、入っていたコマは待機エリアへ移り、動かしたコマが入る。待機エリアのチップから置くときも同じ。",
+  "押し出されたコマが📌固定だった場合は、固定を外して待機エリアへ入れる。Ctrl+Z 1回で、移動と押し出しの両方が元に戻る。",
+ ]},
  {d:"2026-12-09",h:"全体時間割からユニットの回数を変える",items:[
   "「全体時間割のほうでコマを消したり複製したりして、それがユニットの回数に反映される」→ コマを選ぶと待機エリアに「⧉ 複製（回数＋1）」「🗑 このコマを消す（回数−1）」が出る。消すとユニットの回数が1減り、複製すると1増えて待機エリアにコマが1つ入る。Deleteキーでも消せる。Ctrl+Zで戻せる。",
   "回数に幅があるユニットは、下限と上限の両方を1ずつ動かす。1回より少なくはしない。",
@@ -2375,13 +2381,13 @@ function beginDrag(el){
   Object.assign(occ.sessions[occ.sessions.length-1], keep.pinned?{pinned:true}:{}, keep.extra.length?{extra:keep.extra}:{});
   dragValid.add(fromKey); // 元の位置は常にOK（＝キャンセル）
   dragPlaceable=computePlaceable(unitId,fromKey);
-  dragInfo={unitId,fromKey,keep,teacherId:u.teacherId};
-  paintTargets(dragValid,u.teacherId,dragPlaceable);
+  dragInfo={unitId,fromKey,keep,teacherId:u.teacherId,bump:computeBumpable(unitId,fromKey)};
+  paintTargets(dragValid,u.teacherId,dragPlaceable,dragInfo.bump);
   el.classList.add("dragging");
   return true;
 }
 function endDragPaint(){
-  document.querySelectorAll('#weeksOut .drop-ok,#weeksOut .drop-na').forEach(td=>td.classList.remove("drop-ok","drop-na"));
+  document.querySelectorAll('#weeksOut .drop-ok,#weeksOut .drop-na,#weeksOut .drop-bump').forEach(td=>td.classList.remove("drop-ok","drop-na","drop-bump"));
   document.querySelectorAll('#weeksOut .dragging').forEach(el=>el.classList.remove("dragging"));
 }
 // 実際の移動（かけもち生徒は移動先で不成立なら外して警告）
@@ -2537,10 +2543,10 @@ function placeFromTray(unitId,toKey,force){
   return true;
 }
 // グリッド→トレイへ退避（📌固定は解除される）
-function evacuateSession(unitId,fromKey){
+function evacuateSession(unitId,fromKey,noUndo){
   const idx=findSessIdx(unitId,fromKey); if(idx<0) return false;
   const u=state.units.find(x=>x.id===unitId);
-  pushUndo(`「${u?u.subject:""}」を待機エリアへ退避`);
+  if(!noUndo) pushUndo(`「${u?u.subject:""}」を待機エリアへ退避`);
   if(lastResult.manual){ // 手動モード: 固定を外してトレイへ戻す（残りはpinsから自動計算）
     if(u.pins&&u.pins[fromKey]){ delete u.pins[fromKey]; save(); }
     removePlace(idx,lastResult.occ); return true;
@@ -2550,6 +2556,39 @@ function evacuateSession(unitId,fromKey){
   if(s.pinned){ if(u.pins&&u.pins[fromKey]){ delete u.pins[fromKey]; save(); } toast("📌固定を解除して退避しました"); }
   removePlace(idx,lastResult.occ);
   (lastResult.staged=lastResult.staged||[]).push({unitId,keep});
+  return true;
+}
+
+/* ---------- 押し出し: 同じ講師の別ユニットが入っているマスへ動かすと、入っていたコマを待機エリアへ出す ---------- */
+function occupantIdx(key,teacherId,exceptUnitId){
+  return lastResult.occ.sessions.findIndex(s=>{ if(s.unitId===exceptUnitId) return false;
+    if((s.slot.w+"_"+s.slot.d+"_"+s.slot.k)!==key) return false;
+    const u2=state.units.find(x=>x.id===s.unitId); return !!u2&&u2.teacherId===teacherId; });
+}
+// 押し出せば置けるマスの集合（机が同じ講師の別ユニットで埋まっているマスだけ。同じ日の回数の上限は守る）
+function computeBumpable(unitId,excludeKey){
+  const occ=lastResult.occ; const u=state.units.find(x=>x.id===unitId); const set=new Set(); if(!u) return set;
+  let exDay=null; if(excludeKey){ const [fw,fd,fk]=excludeKey.split("_").map(Number); exDay=slotOf(fw,fd,fk).dayId; }
+  for(const sl of buildTimeline()){ const key=sl.w+"_"+sl.d+"_"+sl.k;
+    if(key===excludeKey||deskFree(occ,key,u.teacherId)) continue;
+    if(occupantIdx(key,u.teacherId,u.id)<0) continue;
+    const sd=sameDayCount(occ,u.id,sl.dayId)-(exDay!==null&&exDay===sl.dayId?1:0);
+    if(sd>=SAMEDAY_MAX) continue;
+    set.add(key); }
+  return set;
+}
+// 入っていたコマを待機エリアへ出してから、動かすコマ（fromKey=null なら待機エリアから）を置く。Ctrl+Z 1回で両方戻る
+function bumpAndPlace(unitId,fromKey,toKey,keep){
+  const u=state.units.find(x=>x.id===unitId); if(!u) return false;
+  const oi=occupantIdx(toKey,u.teacherId,u.id); if(oi<0) return false;
+  const ou=state.units.find(x=>x.id===lastResult.occ.sessions[oi].unitId);
+  pushUndo(`「${u.subject}」を移動し「${ou.subject}」を待機エリアへ押し出し`);
+  const mine=undoStack[undoStack.length-1];
+  evacuateSession(ou.id,toKey,true);
+  const ok= fromKey===null ? placeFromTray(unitId,toKey,true) : moveSession(unitId,fromKey,toKey,keep||{pinned:false,extra:[]});
+  const i=undoStack.indexOf(mine); if(i>=0) undoStack.length=i+1; // 移動側が積んだ取り消しは捨て、押し出し前の1つにまとめる
+  if(!ok){ undoLast(); return false; }
+  toast(`「${ou.subject}」を待機エリアへ押し出しました`);
   return true;
 }
 
@@ -2622,10 +2661,11 @@ function computePlaceable(unitId, excludeKey){
   return set;
 }
 // valid=理想(条件クリア)は青点線、placeable(手動:机空きだが条件違反)はグレーでも配置可
-function paintTargets(valid,teacherId,placeable){
+function paintTargets(valid,teacherId,placeable,bump){
   document.querySelectorAll('#weeksOut td[data-cell]').forEach(td=>{
     const key=td.dataset.cell; const teacherOk=!td.dataset.tid||td.dataset.tid===teacherId;
     if(!teacherOk) return;
+    if(bump&&td.dataset.tid&&bump.has(key)){ td.classList.add("drop-bump"); return; }
     if(valid.has(key)) td.classList.add("drop-ok");
     else if(!placeable||placeable.has(key)) td.classList.add("drop-na");
   });
@@ -2643,9 +2683,10 @@ function selectSess(sessKey){
   selInfo={type:"sess",sessKey,unitId,fromKey,keep:{pinned:!!s.pinned,extra:(s.extra||[]).slice()},
     valid:computeValid(unitId,fromKey),
     placeable:computePlaceable(unitId,fromKey),
+    bump:computeBumpable(unitId,fromKey),
     teacherId:state.units.find(x=>x.id===unitId).teacherId};
   toggleHighlight(sessKey); hlSess=sessKey;
-  paintTargets(selInfo.valid, selInfo.teacherId, selInfo.placeable);
+  paintTargets(selInfo.valid, selInfo.teacherId, selInfo.placeable, selInfo.bump);
   document.getElementById("stageTray").classList.add("armed"); // クリックで退避可能の合図
   const el=document.querySelector(`[data-sess="${CSS.escape(sessKey)}"]`); if(el) el.classList.add("dragging");
 }
@@ -2653,15 +2694,18 @@ function selectTray(unitId){
   clearSel();
   selInfo={type:"tray",unitId,valid:computeValid(unitId,null),
     placeable:computePlaceable(unitId,null),
+    bump:computeBumpable(unitId,null),
     teacherId:state.units.find(x=>x.id===unitId).teacherId};
-  paintTargets(selInfo.valid, selInfo.teacherId, selInfo.placeable);
+  paintTargets(selInfo.valid, selInfo.teacherId, selInfo.placeable, selInfo.bump);
   highlightUnit(unitId); // 同じユニット(青)・メンバーが重なるコマ(オレンジ)を表示
   renderTray(); // selクラス反映
 }
 // 選択中のユニットが、この行き先セルに置けるか（手動なら机空きでOK＝グレーも可）
+function isBumpTarget(info,td){ return !!(info&&info.bump&&td.dataset.tid===info.teacherId&&info.bump.has(td.dataset.cell)); }
 function selDroppable(sel,td){
   const ck=td.dataset.cell; const teacherOk=!td.dataset.tid||td.dataset.tid===sel.teacherId;
   if(!teacherOk) return false;
+  if(isBumpTarget(sel,td)) return true;
   return sel.valid.has(ck) || (sel.placeable && sel.placeable.has(ck));
 }
 
@@ -2699,7 +2743,8 @@ function afterManualEdit(){
       const ok=selDroppable(selInfo,td);
       const info=selInfo; clearSel();
       if(!ok){ return; }
-      if(info.type==="sess"){ if(moveSession(info.unitId,info.fromKey,ck,info.keep)) afterManualEdit(); }
+      if(isBumpTarget(info,td)){ if(bumpAndPlace(info.unitId,info.type==="sess"?info.fromKey:null,ck,info.keep)) afterManualEdit(); }
+      else if(info.type==="sess"){ if(moveSession(info.unitId,info.fromKey,ck,info.keep)) afterManualEdit(); }
       else{ if(placeFromTray(info.unitId,ck,true)) afterManualEdit(); }
       return;
     }
@@ -2746,11 +2791,11 @@ function afterManualEdit(){
     e.dataTransfer.setData("text/plain","tray:"+uid); e.dataTransfer.effectAllowed="move";
     dragValid=computeValid(uid,null);
     dragPlaceable=computePlaceable(uid,null);
-    dragInfo={unitId:uid,fromKey:null,keep:{pinned:false,extra:[]},teacherId:state.units.find(x=>x.id===uid).teacherId};
-    paintTargets(dragValid,dragInfo.teacherId,dragPlaceable);
+    dragInfo={unitId:uid,fromKey:null,keep:{pinned:false,extra:[]},teacherId:state.units.find(x=>x.id===uid).teacherId,bump:computeBumpable(uid,null)};
+    paintTargets(dragValid,dragInfo.teacherId,dragPlaceable,dragInfo.bump);
   });
   const dropAllowed=(td)=>{ const ck=td.dataset.cell; const teacherOk=!td.dataset.tid||td.dataset.tid===dragInfo.teacherId;
-    return teacherOk && (dragValid.has(ck) || (dragPlaceable&&dragPlaceable.has(ck))); };
+    return teacherOk && (dragValid.has(ck) || (dragPlaceable&&dragPlaceable.has(ck)) || isBumpTarget(dragInfo,td)); };
   wo.addEventListener("dragover",e=>{
     if(!dragInfo) return;
     const td=e.target.closest("td[data-cell]"); if(!td) return;
@@ -2759,10 +2804,11 @@ function afterManualEdit(){
   wo.addEventListener("drop",e=>{
     if(!dragInfo) return; e.preventDefault();
     const td=e.target.closest("td[data-cell]"); if(!td) return;
-    const info=dragInfo; const ok=dropAllowed(td);
+    const info=dragInfo; const ok=dropAllowed(td); const bump=isBumpTarget(info,td);
     endDragPaint(); dragInfo=null; dragPlaceable=null;
     if(!ok){ toast("そこには置けません"); return; }
-    if(info.fromKey===null){ if(placeFromTray(info.unitId,td.dataset.cell,true)) afterManualEdit(); }
+    if(bump){ if(bumpAndPlace(info.unitId,info.fromKey,td.dataset.cell,info.keep)) afterManualEdit(); }
+    else if(info.fromKey===null){ if(placeFromTray(info.unitId,td.dataset.cell,true)) afterManualEdit(); }
     else if(moveSession(info.unitId,info.fromKey,td.dataset.cell,info.keep)) afterManualEdit();
   });
   // グリッドのコマをトレイへドロップ=退避
