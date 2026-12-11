@@ -26,6 +26,18 @@
   #unsavedBar .note{font-size:12px;font-weight:700;color:#111}
   #unsavedBar button.save-main{background:#111;color:#fff;border-color:#111}
   #unsavedBar button.save-sub{background:#fff;color:#111;border-color:#111}
+  /* 狭い画面では、保存ボタンは画面の下に重ねて出す（タブの行を増やさない） */
+  @media (max-width:767px){
+    #unsavedBar{position:fixed;left:8px;right:8px;bottom:8px;margin:0;z-index:30;background:#fff;border:2px solid #111;border-radius:10px;padding:6px 8px;flex-wrap:wrap;justify-content:flex-end;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+    #unsavedBar:not(.on){display:none}
+    #unsavedBar .note{flex:1}
+    #unsavedBar .ph{display:none}
+    #toast{bottom:110px !important;max-width:90vw}
+    /* 待機エリアは1行目を見出しとボタン（右上に重ねる）にして、高さを抑える */
+    #stageTray > b:first-child{flex-basis:100%}
+    #sessActs{position:absolute;top:6px;right:8px}
+    #sessActs .long{display:none}
+  }
   main{margin:0 auto;padding:18px} /* 全タブとも画面幅いっぱいを使う */
   .panel{display:none}
   .panel.active{display:block}
@@ -104,6 +116,17 @@
   .fit-sess{border-radius:2px;padding:0 2px;margin:0}
   .fit-sess b{font-size:9px}
   .fit-wrap{transform-origin:top left}
+  .fit-scroll{overflow:hidden} /* 広い画面は縮小して収める */
+  .fit-sess{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+  /* スマホなど狭い画面：縮小せず、文字とマスを大きくして週ごとに横スクロール。コマ名の列は左に固定 */
+  @media (max-width:767px){
+    .fit-scroll{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
+    .fit-table th{font-size:12px;padding:3px 4px}
+    .fit-table td{font-size:12px;line-height:1.3;min-width:68px;padding:2px 3px}
+    .fit-sess b{font-size:12px}
+    .fit-table td.koma,.fit-table th.koma{position:sticky;left:0;z-index:3;min-width:34px;font-size:12px}
+  }
+  td.touch-over{box-shadow:inset 0 0 0 3px #111}
   /* 全体時間割ビュー: mainの最大幅を突き抜けて画面全幅を使う */
   .desk-table th{font-size:11px;white-space:nowrap}
   .desk-table td{min-width:88px;font-size:10.5px;line-height:1.3;vertical-align:top;padding:3px 4px}
@@ -113,7 +136,7 @@
   .sess-box b{font-size:11px}
   .wk-table td.na-cell{background:repeating-linear-gradient(45deg,#eef0f3,#eef0f3 6px,#e4e7ec 6px,#e4e7ec 12px)}
   /* 待機エリア（未配置・退避コマ置き場）: スクロールしても画面上部に残る */
-  #stageTray{position:sticky;top:46px;z-index:15;background:#fffdf5;border:2px dashed var(--warn);
+  #stageTray{position:sticky;top:var(--navH,46px);z-index:15;background:#fffdf5;border:2px dashed var(--warn);
     border-radius:12px;padding:8px 12px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;
     box-shadow:0 2px 8px rgba(0,0,0,.06)}
   #stageTray.armed{background:#fff4e0;border-color:#c47b00;cursor:copy}
@@ -322,12 +345,11 @@
     <div class="card" id="viewBar" style="display:none">
       <div class="toolbar">
         <span class="muted">表示形式：</span>
-        <button class="btn small" id="vw-units" onclick="setResultView('units')">ユニット別（週）</button>
         <button class="btn small" id="vw-desk" onclick="setResultView('desk')">全体時間割（1週間一望・編集可）</button>
         <button class="btn small" id="vw-person" onclick="setResultView('person')">個人時間割</button>
         <select id="personSel" style="width:auto;display:none" onchange="renderResultOutput()"></select>
       </div>
-      <p class="hint" style="margin:8px 0 0">コマをクリックし、<span style="background:#ffe14d;outline:2px solid #6b5200;padding:0 3px">黄色</span>のマス（講師と生徒全員が出席できる時間）をクリックすると移動。<span style="outline:2px dashed #111;padding:0 3px">点線枠</span>＝同じユニットのほかのコマ。移動先にある同じ講師・同じ生徒のコマは、待機エリアへ移ります。<b>ドラッグ</b>なら斜線のマス（条件違反あり）にも置けます。<b>Ctrl+Z</b>（Macは⌘Z）で取り消し。</p>
+      <p class="hint" style="margin:8px 0 0">コマをクリックし、<span style="background:#ffe14d;outline:2px solid #6b5200;padding:0 3px">黄色</span>のマス（講師と生徒全員が出席できる時間）をクリックすると移動。<span style="outline:2px dashed #111;padding:0 3px">点線枠</span>＝同じユニットのほかのコマ。移動先にある同じ講師・同じ生徒のコマは、待機エリアへ移ります。<b>ドラッグ</b>（スマホは長押ししてから動かす）なら斜線のマス（条件違反あり）にも置けます。<b>Ctrl+Z</b>（Macは⌘Z）で取り消し。</p>
     </div>
     <div id="stageTray" style="display:none"></div>
     <div id="weeksOut"></div>
@@ -961,8 +983,11 @@ function buildNav(){
     b.dataset.key=key; nav.appendChild(b);
   });
   const bar=document.createElement("span"); bar.id="unsavedBar"; nav.appendChild(bar);
-  renderUnsavedBar();
+  renderUnsavedBar(); setNavH();
 }
+// 待機エリアをタブのすぐ下に貼りつけるため、タブの高さを測っておく（スマホではタブが複数行になる）
+function setNavH(){ const nav=document.getElementById("nav"); if(nav) document.documentElement.style.setProperty("--navH",nav.offsetHeight+"px"); }
+window.addEventListener("resize",setNavH);
 // 時間割を手で動かしたあと、履歴に保存していない間だけタブの右端に保存ボタンを出す
 function renderUnsavedBar(){
   const bar=document.getElementById("unsavedBar"); if(!bar) return;
@@ -970,7 +995,7 @@ function renderUnsavedBar(){
   const h=on&&lastResult.fromHistoryId?state.history.find(x=>x.id===lastResult.fromHistoryId):null;
   bar.innerHTML= h
     ? `<span class="note">「${esc(h.label)}」の変更は未保存</span><button class="save-main" onclick="overwriteHistory()">💾 上書き保存</button><button class="save-sub" onclick="saveHistory()">新しい候補として保存</button>`
-    : `<span class="note">時間割の変更は未保存</span><button class="save-main" onclick="saveHistory()">💾 履歴に保存</button><button class="save-sub" style="visibility:hidden">新しい候補として保存</button>`;
+    : `<span class="note">時間割の変更は未保存</span><button class="save-main" onclick="saveHistory()">💾 履歴に保存</button><button class="save-sub ph" style="visibility:hidden">新しい候補として保存</button>`;
   bar.classList.toggle("on",on);
 }
 function showPanel(key){
@@ -2072,6 +2097,9 @@ const CHANGELOG=[
   "「すでに他のユニットが入ってるコマも移動先の対象になって、移動させたら入っているのは避難枠に押し出される」→ 全体時間割で、同じ講師の別ユニットが入っているマスもオレンジの点線で移動先として表示する。そこへドラッグ（またはクリック）すると、入っていたコマは待機エリアへ移り、動かしたコマが入る。待機エリアのチップから置くときも同じ。",
   "押し出されたコマが📌固定だった場合は、固定を外して待機エリアへ入れる。Ctrl+Z 1回で、移動と押し出しの両方が元に戻る。",
   "「ドラッグ先は講師と生徒全員が出席できるところがわかりやすくなってほしい」→ 移動先の色を分けた。講師と生徒全員が出席できる空きマスは緑の実線と緑の背景。押し出し先は紫の点線にし、押し出したあと全員が出席できるマスは背景も緑にする。条件違反があるマスは、空きマスならグレーの斜線、押し出し先なら紫の点線のみ。説明文に色の見本を付けた。押し出し先の枠は、メンバーが重なるコマのハイライト（オレンジ枠）と見分けられるよう、オレンジから紫に変えた。",
+  "「スマホでマス目が小さくて読めない。週の中で横スクロールできるように」→ 幅が767px以下の画面では、全体時間割を縮小せず、文字とマスを大きくして週ごとに横スクロールにした。コマ名の列は左に固定する。",
+  "「スマホでコマを移動させるときに、ドラッグとタップとスクロールを使い分けられるように」→ 指で操作する端末では、タップ＝選ぶ、長押し（0.4秒）してから動かす＝ドラッグ、すぐに指を動かす＝スクロール、とした。ドラッグ中は指の下のマスを黒枠で示し、画面の端に近づくとその方向へ動く。",
+  "「ユニット別要らない」→ 表示形式から「ユニット別（週）」をなくした。全体時間割と個人時間割の2つ。",
   "「履歴を表示して少しでも操作をしたら、タブの端に目立つように保存ボタンが出てくるといい」→ 時間割を手で動かして、まだ履歴に保存していない間だけ、上のタブの右端に「未保存」と保存ボタンを出す。履歴から表示した候補なら「💾 上書き保存」（その候補を今の配置で置き換える）と「新しい候補として保存」の2つ。生成した結果なら「💾 履歴に保存」。保存すると消える。上書きもCtrl+Zで戻せる。",
   "「使い方の文が冗長」→ 結果画面と待機エリアの説明を、触っても分からないこと（色や枠の意味、押し出し、ドラッグだけでできること、取り消しのキー）だけに絞った。",
   "「青も弱い」→ 選んだコマの太い青枠を黒の太枠に、同じユニットのほかのコマの青枠を黒の点線枠に変えた。色ではなく、線の太さと形で見分けられる。",
@@ -2197,43 +2225,9 @@ function toggleViolChip(i){
   det.dataset.i=String(i); det.style.display="block";
   det.innerHTML=g.arr.map(x=>`<div class="viol" style="margin:0;border:none;border-top:1px dashed var(--line);border-radius:0;background:transparent">${x.msg}</div>`).join("");
 }
-function renderWeeks(res){
-  const out=document.getElementById("weeksOut"); out.innerHTML="";
-  const dows=state.openDows.slice().sort((a,b)=>a-b); // 日曜始まり
-  // sessions を (w,d,k) で引けるように
-  const map={};
-  res.occ.sessions.forEach(s=>{ const key=s.slot.w+"_"+s.slot.d+"_"+s.slot.k; (map[key]=map[key]||[]).push(s); });
-  for(let w=0;w<state.weeks;w++){
-    const card=document.createElement("div"); card.className="card";
-    const range=weekRange(w,dows);
-    let html=`<h2>${weekTitle(w)} <span class="muted" style="font-weight:400;font-size:13px">${range}</span></h2><div class="grid-scroll"><table class="wk-table"><tr><th class="koma">コマ＼曜日</th>`;
-    dows.forEach(d=>html+=`<th>${DOW[d]}<br><span class="muted" style="font-weight:400">${dateSub(w,d)}</span></th>`);
-    html+="</tr>";
-    for(const k of state.komas){
-      const flag = k.forbidMS?'<span class="koma-late">◆</span>':(k.avoidMS?'<span class="koma-avoid">▲</span>':'');
-      html+=`<tr><td class="koma">${k.label}<br><span class="muted" style="font-weight:400">${k.time}</span> ${flag}</td>`;
-      for(const d of dows){
-        const key=w+"_"+d+"_"+k.id; const arr=map[key]||[];
-        html+=`<td data-cell="${key}">`;
-        arr.forEach(s=>{ const u=state.units.find(x=>x.id===s.unitId); const tc=teacherById(u.teacherId);
-          let mem=u.members.map(m=>{const st=studentById(m);return st?st.name:"";}).join("・");
-          const ex=(s.extra||[]).map(m=>{const st=studentById(m);return st?"＋"+st.name:"";}).filter(Boolean).join("・");
-          if(ex) mem+=(mem?"・":"")+ex;
-          const pin=(u.pins&&u.pins[key])?"📌":"";
-          const [sbg,sbd]=subjColor(u);
-          html+=`<div class="sess" draggable="true" data-sess="${u.id}|${key}" style="background:${sbg};border-left:3px solid ${sbd}">${pin}<span class="subj">${u.subject}</span> <span class="muted">${tc.name}${tc.part?'(バ)':''}</span><br><span class="mem">${mem}</span></div>`;
-        });
-        html+="</td>";
-      }
-      html+="</tr>";
-    }
-    html+="</table></div>";
-    card.innerHTML=html; out.appendChild(card);
-  }
-}
 
 /* ---------- 表示形式切替（ユニット別／デスク別／個人別） ---------- */
-let resultView="units";
+let resultView="desk";
 const TEACHER_COLORS=[["#e8f0ff","#2f6df6"],["#e3f6ee","#12805c"],["#fff4e0","#c47b00"],["#f3e8ff","#8b4fd6"],["#ffe8ec","#d1447e"],["#e0f4f4","#0e8a8a"],["#f0f4e0","#6a8a0e"],["#ffeede","#d1662f"]];
 function teacherColor(tid){ const i=state.teachers.findIndex(t=>t.id===tid); return TEACHER_COLORS[(i<0?0:i)%TEACHER_COLORS.length]; }
 /* 5教科の色分け: 英=黄・国=水色・社=緑・数=赤・理=オレンジ（判定キーワードはスプレッドシートの条件付き書式と同じ、数を最優先で理系数学の誤判定を防ぐ） */
@@ -2249,13 +2243,12 @@ function setResultView(v){ resultView=v; renderResultOutput(); }
 function renderResultOutput(){
   if(!lastResult) return;
   document.getElementById("viewBar").style.display="block";
-  if(resultView==="fit") resultView="desk"; // 旧ビューは統合済み
-  ["units","desk","person"].forEach(v=>{ const b=document.getElementById("vw-"+v); if(b) b.classList.toggle("primary",v===resultView); });
+  if(resultView!=="person") resultView="desk"; // 旧ビュー（ユニット別・fit）はなくした
+  ["desk","person"].forEach(v=>{ const b=document.getElementById("vw-"+v); if(b) b.classList.toggle("primary",v===resultView); });
   const sel=document.getElementById("personSel");
   sel.style.display=resultView==="person"?"":"none";
   if(resultView==="person"){ fillPersonSel(); renderPersonView(lastResult); }
-  else if(resultView==="desk") renderFitView(lastResult);
-  else renderWeeks(lastResult);
+  else renderFitView(lastResult);
   renderTray();
 }
 function fillPersonSel(){
@@ -2288,7 +2281,8 @@ function renderFitView(res){
     const head=document.createElement("h2");
     head.innerHTML=`${weekTitle(w)} <span class="muted" style="font-weight:400;font-size:13px">${range}</span>`;
     card.appendChild(head);
-    const wrap=document.createElement("div"); wrap.className="fit-wrap";
+    const scroller=document.createElement("div"); scroller.className="fit-scroll";
+    const wrap=document.createElement("div"); wrap.className="fit-wrap"; scroller.appendChild(wrap);
     let html=`<table class="fit-table"><tr><th rowspan="2" class="koma">コマ</th>`;
     dows.forEach(d=>html+=`<th colspan="${T.length}" class="daysep">${DOW[d]}${dateSub(w,d)}</th>`);
     html+="</tr><tr>";
@@ -2303,22 +2297,25 @@ function renderFitView(res){
         if(s){ const u=state.units.find(x=>x.id===s.unitId); const [bg,bd]=subjColor(u);
           const chars=[...u.members,...(s.extra||[])].map(m=>studentAbbr(studentById(m))).join("");
           const pin=(u.pins&&u.pins[key])?"📌":"";
-          cell=`<div class="fit-sess" draggable="true" data-sess="${s.unitId}|${key}" style="background:${bg};border-left:2px solid ${bd}"><b>${pin}${shortCode(u.subject)}</b><br>${chars}</div>`; }
+          cell=`<div class="fit-sess" draggable="${TOUCH?"false":"true"}" data-sess="${s.unitId}|${key}" style="background:${bg};border-left:2px solid ${bd}"><b>${pin}${shortCode(u.subject)}</b><br>${chars}</div>`; }
         html+=`<td class="${i===0?'daysep':''}" data-cell="${key}" data-tid="${t.id}">${cell}</td>`;
       }));
       html+="</tr>";
     }
     html+="</table>";
     wrap.innerHTML=html;
-    card.appendChild(wrap); out.appendChild(card);
+    card.appendChild(scroller); out.appendChild(card);
   }
   fitScale();                       // DOM挿入直後に同期で縮小
   requestAnimationFrame(fitScale);  // フォント読込等での再レイアウトに備えてもう一度
 }
+const NARROW=window.matchMedia("(max-width:767px)");
+const TOUCH=window.matchMedia("(pointer:coarse)").matches; // 指で操作する端末では、ブラウザのドラッグではなく長押しドラッグを使う
 function fitScale(){
   document.querySelectorAll("#weeksOut .fit-wrap").forEach(wrap=>{
     const table=wrap.firstElementChild; if(!table) return;
     wrap.style.transform=""; wrap.style.height=""; wrap.style.width="";
+    if(NARROW.matches) return; // 狭い画面は縮小せず横スクロール
     const avail=wrap.clientWidth-2;      // カードのパディングを除いた実幅
     const natural=table.offsetWidth;
     if(!natural||!avail) return;
@@ -2543,11 +2540,11 @@ function renderTray(){
     const sel=selInfo&&selInfo.type==="tray"&&selInfo.unitId===uid?" sel":"";
     const optOnly=!n.need&&n.opt; if(n.opt) hasOpt=true;
     const cnt=(n.need?`×${n.need}`:"")+(n.opt?`<span class="opt" title="最大回数までの追加分（任意）">${n.need?" ":""}+${n.opt}</span>`:"");
-    return `<span class="stage-chip${sel}${optOnly?" optonly":""}" draggable="true" data-tray-unit="${uid}" style="background:${bg};border-left:3px solid ${bd}">${shortCode(u.subject)} <span class="cnt">${cnt}</span></span>`;
+    return `<span class="stage-chip${sel}${optOnly?" optonly":""}" draggable="${TOUCH?"false":"true"}" data-tray-unit="${uid}" style="background:${bg};border-left:3px solid ${bd}">${shortCode(u.subject)} <span class="cnt">${cnt}</span></span>`;
   }).join("");
   tray.innerHTML=`<b style="font-size:12px">🧺 待機エリア</b>`+
-    `<span id="sessActs"><button class="btn small" data-sess-act="dup" title="選んだコマと同じユニットのコマを待機エリアに1つ増やし、ユニットの回数を1増やします">⧉ 複製（回数＋1）</button>`+
-    `<button class="btn small danger" data-sess-act="del" title="選んだコマを消し、ユニットの回数を1減らします（Deleteキーでも可）">🗑 このコマを消す（回数−1）</button></span>`+
+    `<span id="sessActs"><button class="btn small" data-sess-act="dup" title="選んだコマと同じユニットのコマを待機エリアに1つ増やし、ユニットの回数を1増やします">⧉ 複製<span class="long">（回数＋1）</span></button>`+
+    `<button class="btn small danger" data-sess-act="del" title="選んだコマを消し、ユニットの回数を1減らします（Deleteキーでも可）">🗑 <span class="long">このコマを</span>消す<span class="long">（回数−1）</span></button></span>`+
     (chips||`<span class="muted" style="font-size:12px">未配置・退避コマはありません</span>`)+
     `<span class="muted" style="font-size:11px;margin-left:auto">コマを選んでここをクリックすると、待機エリアへ移します${hasOpt?"｜<b>+n</b>＝最大回数までの追加分（置かなくてもよい）":""}</span>`;
 }
@@ -2880,6 +2877,71 @@ function afterManualEdit(){
     if(evacuateSession(info.unitId,info.fromKey)) afterManualEdit();
   });
   document.addEventListener("dragend",()=>{ endDragPaint(); dragInfo=null; });
+
+  /* ---------- 指での操作：タップ＝選ぶ、長押ししてから動かす＝ドラッグ、すぐ動かす＝スクロール ---------- */
+  const LONG_MS=400, MOVE_TOL=10;
+  let tp=null; // {timer,x,y,el,chip,dragging,overTd,overTray}
+  const clearOver=()=>{ if(tp&&tp.overTd){ tp.overTd.classList.remove("touch-over"); tp.overTd=null; } };
+  const touchStartDrag=()=>{
+    if(!tp||!lastResult) return;
+    clearSel(); hideChipTip();
+    if(tp.el){ if(beginDrag(tp.el)===false) { tp=null; return; } }
+    else{ const uid=tp.chip.dataset.trayUnit; const u=state.units.find(x=>x.id===uid); if(!u){ tp=null; return; }
+      dragValid=computeValid(uid,null); dragPlaceable=computePlaceable(uid,null);
+      dragInfo={unitId:uid,fromKey:null,keep:{pinned:false,extra:[]},teacherId:u.teacherId,targets:computeTargets(uid,null)};
+      paintTargets(dragInfo.targets,dragInfo.teacherId,dragPlaceable); tp.chip.classList.add("sel"); }
+    tp.dragging=true;
+    if(navigator.vibrate) try{ navigator.vibrate(15); }catch(_){}
+  };
+  const onTouchStart=e=>{
+    if(e.touches.length!==1){ if(tp){ clearTimeout(tp.timer); tp=null; } return; }
+    const el=e.target.closest("[data-sess]"), chip=e.target.closest("[data-tray-unit]");
+    if(!el&&!chip) return;
+    const t=e.touches[0];
+    tp={x:t.clientX,y:t.clientY,el,chip,dragging:false,overTd:null,overTray:false};
+    tp.timer=setTimeout(touchStartDrag,LONG_MS);
+  };
+  const onTouchMove=e=>{
+    if(!tp) return;
+    const t=e.touches[0];
+    if(!tp.dragging){ // 長押しの前に指が動いたらスクロールとして扱う
+      if(Math.abs(t.clientX-tp.x)>MOVE_TOL||Math.abs(t.clientY-tp.y)>MOVE_TOL){ clearTimeout(tp.timer); tp=null; }
+      return;
+    }
+    e.preventDefault(); // ドラッグ中は画面を動かさない
+    const hit=document.elementFromPoint(t.clientX,t.clientY);
+    const td=hit&&hit.closest&&hit.closest("#weeksOut td[data-cell]");
+    clearOver();
+    if(td&&dropAllowed(td)){ td.classList.add("touch-over"); tp.overTd=td; }
+    tp.overTray=!!(hit&&hit.closest&&hit.closest("#stageTray"))&&!!(dragInfo&&dragInfo.fromKey);
+    // 画面の端に近づいたら、その方向へ少しずつ動かす
+    const edge=40, sc=td&&td.closest(".fit-scroll");
+    if(t.clientY<edge+50) window.scrollBy(0,-12); else if(t.clientY>window.innerHeight-edge) window.scrollBy(0,12);
+    if(sc){ const r=sc.getBoundingClientRect(); if(t.clientX<r.left+edge) sc.scrollLeft-=12; else if(t.clientX>r.right-edge) sc.scrollLeft+=12; }
+  };
+  const onTouchEnd=e=>{
+    if(!tp) return;
+    const cur=tp; tp=null; clearTimeout(cur.timer);
+    if(!cur.dragging) return; // 短いタップは、ふつうのクリック（選ぶ）として扱う
+    e.preventDefault(); // 長押しのあとのクリックを出さない
+    const td=cur.overTd; if(td) td.classList.remove("touch-over");
+    const info=dragInfo; endDragPaint(); dragInfo=null;
+    if(cur.chip) cur.chip.classList.remove("sel");
+    if(!info){ dragPlaceable=null; return; }
+    if(cur.overTray&&info.fromKey){ dragPlaceable=null; if(evacuateSession(info.unitId,info.fromKey)) afterManualEdit(); return; }
+    if(!td){ dragPlaceable=null; return; } // 置けない場所で離したら何もしない
+    const tgt=isMoveTarget(info,td); dragPlaceable=null;
+    if(tgt){ if(moveWithBumps(info.unitId,info.fromKey,td.dataset.cell,info.keep,info.targets.get(td.dataset.cell))) afterManualEdit(); }
+    else if(info.fromKey===null){ if(placeFromTray(info.unitId,td.dataset.cell,true)) afterManualEdit(); }
+    else if(moveSession(info.unitId,info.fromKey,td.dataset.cell,info.keep)) afterManualEdit();
+  };
+  [wo,tray].forEach(root=>{
+    root.addEventListener("touchstart",onTouchStart,{passive:true});
+    root.addEventListener("touchmove",onTouchMove,{passive:false});
+    root.addEventListener("touchend",onTouchEnd,{passive:false});
+    root.addEventListener("touchcancel",()=>{ if(tp){ clearTimeout(tp.timer); clearOver(); if(tp.dragging){ endDragPaint(); dragInfo=null; dragPlaceable=null; } tp=null; } });
+    root.addEventListener("contextmenu",e=>{ if(e.target.closest("[data-sess],[data-tray-unit]")&&TOUCH) e.preventDefault(); }); // 長押しのメニューを出さない
+  });
 })();
 
 /* ---------- CSV ---------- */
