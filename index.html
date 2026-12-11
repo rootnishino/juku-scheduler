@@ -395,6 +395,8 @@
     <div id="memberSortBar" class="toolbar" style="margin-bottom:6px"></div>
     <div id="memberList" style="max-height:52vh;overflow:auto"></div>
     <div class="toolbar" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn" id="memberBack" style="display:none;margin-right:auto" onclick="backToNewUnit()">← 戻る</button>
+      <button class="btn" id="memberCancel" style="display:none" onclick="cancelNewUnit()">やめる</button>
       <button class="btn primary" onclick="closeMembers()">決定</button>
     </div>
   </div>
@@ -411,7 +413,7 @@
     </table>
     <p class="hint" style="margin:8px 0 0">次の画面でメンバーを選びます。</p>
     <div class="toolbar" style="margin-top:12px;justify-content:flex-end">
-      <button class="btn" onclick="document.getElementById('newUnitModal').classList.remove('open')">やめる</button>
+      <button class="btn" onclick="cancelNewUnit()">やめる</button>
       <button class="btn primary" onclick="submitNewUnit()">メンバー選択へ</button>
     </div>
   </div>
@@ -1542,13 +1544,15 @@ function bulkSetKoma(){ const v=Math.max(1,+document.getElementById("bulkKoma").
     state.units.forEach(u=>{ u.komaMin=v; u.komaMax=v; }); save(); renderUnits(); toast(`全ユニットを ${v}回 に変更しました`); }); }
 // 追加は先に科目・講師・回数を入れてもらい、そのままメンバー選択へ進む
 let nuLastTeacher=null, justAddedUnitId=null;
+let pendingNewUnit=null; // 追加の途中（メンバー選択を決定する前）のユニット。戻る・やめるで使う
 function addUnit(){
   if(state.teachers.length===0){ toast("先に講師を登録してください"); showPanel("teachers"); return; }
   const d=DEF(); const mn=Math.max(1,d.unitKomaMin||8);
-  const tid=state.teachers.some(t=>t.id===nuLastTeacher)?nuLastTeacher:state.teachers[0].id;
-  document.getElementById("nuSubject").value="";
+  const p=pendingNewUnit;
+  const tid=p?p.teacherId:(state.teachers.some(t=>t.id===nuLastTeacher)?nuLastTeacher:state.teachers[0].id);
+  document.getElementById("nuSubject").value=p?p.subject:"";
   document.getElementById("nuTeacher").innerHTML=state.teachers.map(tc=>`<option value="${tc.id}" ${tc.id===tid?"selected":""}>${tc.name}</option>`).join("");
-  document.getElementById("nuKoma").value=mn;
+  document.getElementById("nuKoma").value=p?p.komaMin:mn;
   document.getElementById("nuKomaRow").style.display=isWeekly()?"none":"";
   document.getElementById("newUnitModal").classList.add("open");
   setTimeout(()=>document.getElementById("nuSubject").focus(),0);
@@ -1560,12 +1564,39 @@ function submitNewUnit(){
   const teacherId=document.getElementById("nuTeacher").value; nuLastTeacher=teacherId;
   let mn=dmn, mx=dmx;
   if(!isWeekly()){ mn=Math.max(1,+document.getElementById("nuKoma").value||dmn); mx=mn; }
-  const u={id:uid("u"),subject,teacherId,members:[],komaMin:mn,komaMax:mx,pins:{}};
-  state.units.push(u); justAddedUnitId=u.id;
+  let u=pendingNewUnit;
+  if(u){ Object.assign(u,{subject,teacherId,komaMin:mn,komaMax:mx}); }       // 「戻る」から直したとき
+  else{ u={id:uid("u"),subject,teacherId,members:[],komaMin:mn,komaMax:mx,pins:{}}; state.units.push(u); pendingNewUnit=u; }
+  justAddedUnitId=u.id;
   document.getElementById("newUnitModal").classList.remove("open");
   save(); renderUnits(); renderTeachers();
-  if(state.students.length) editMembers(u.id); else showJustAdded();
+  if(state.students.length) editMembers(u.id); else { pendingNewUnit=null; showJustAdded(); }
 }
+// メンバー選択から、科目・講師・回数の入力に戻る（入れたメンバーは残す）
+function backToNewUnit(){
+  document.getElementById("memberModal").classList.remove("open");
+  addUnit();
+}
+// 追加をやめる。途中で作ったユニットは消す
+function cancelNewUnit(){
+  document.getElementById("newUnitModal").classList.remove("open");
+  document.getElementById("memberModal").classList.remove("open");
+  const p=pendingNewUnit; pendingNewUnit=null;
+  if(!p) return;
+  const i=state.units.indexOf(p); if(i>=0) state.units.splice(i,1);
+  if(justAddedUnitId===p.id) justAddedUnitId=null;
+  save(); renderUnits(); renderTeachers(); renderStudents();
+  toast("ユニットの追加をやめました");
+}
+// ポップアップの外をクリック、または Esc：追加の途中ならやめる。メンバー選択（既存のユニット）は閉じる
+(function(){
+  const nu=document.getElementById("newUnitModal"), mm=document.getElementById("memberModal");
+  nu.addEventListener("click",e=>{ if(e.target===nu) cancelNewUnit(); });
+  mm.addEventListener("click",e=>{ if(e.target===mm){ if(pendingNewUnit) cancelNewUnit(); else closeMembers(); } });
+  document.addEventListener("keydown",e=>{ if(e.key!=="Escape") return;
+    if(nu.classList.contains("open")||(mm.classList.contains("open")&&pendingNewUnit)) cancelNewUnit();
+    else if(mm.classList.contains("open")) closeMembers(); });
+})();
 // 追加したユニットの行を黄色の枠で示し、見える位置までスクロールする
 function showJustAdded(){
   if(!justAddedUnitId) return;
@@ -1585,6 +1616,9 @@ function editMembers(uid_){
   const u=state.units.find(x=>x.id===uid_);
   document.getElementById("memberTitle").textContent=`「${u.subject}」のメンバーを選択`;
   renderMemberList();
+  const adding=!!pendingNewUnit&&pendingNewUnit.id===uid_;
+  document.getElementById("memberBack").style.display=adding?"":"none";
+  document.getElementById("memberCancel").style.display=adding?"":"none";
   document.getElementById("memberModal").classList.add("open");
 }
 function renderMemberList(){
@@ -1615,7 +1649,9 @@ function updateMemberCount(){
   const u=state.units.find(x=>x.id===editingUnitId);
   document.getElementById("memberCount").textContent=`現在 ${u.members.length} 人`;
 }
-function closeMembers(){ document.getElementById("memberModal").classList.remove("open"); renderUnits(); renderStudents();
+function closeMembers(){ document.getElementById("memberModal").classList.remove("open");
+  if(pendingNewUnit&&pendingNewUnit.id===editingUnitId) pendingNewUnit=null; // 決定で追加が確定
+  renderUnits(); renderStudents();
   if(editingUnitId===justAddedUnitId) showJustAdded(); }
 
 /* ---------- かけもち受講（合計回数指定） ---------- */
@@ -2348,7 +2384,8 @@ const CHANGELOG=[
   "「足りない分だけ自動配置」を足した。今あるコマは動かさず、足りないコマだけを空いている時間に置く。",
   "「＋ ユニットを追加」は、科目・担当講師・回数を入れてからメンバー選択に進むようにした。追加した行は黄色の枠で示す。",
   "生成のあとで担当講師を変えたとき、新しい講師では出勤できない時間や、同じ時間に別の授業がある位置のコマを、チェック結果に出すようにした。",
-  "そのときは「変更した分だけ組み直す」を押すと、そのコマだけを置き直す。ほかのコマは動かさない。"]},
+  "そのときは「変更した分だけ組み直す」を押すと、そのコマだけを置き直す。ほかのコマは動かさない。",
+  "ユニットの追加で、メンバー選択から「戻る」で科目・講師・回数を直せるようにした。「やめる」・ポップアップの外をクリック・Escで、追加をやめられる。"]},
  {d:"2026-12-11",h:"データが消えたり上書きされたりしにくくする（レビューの指摘への対応）",items:[
   "バックアップの読み込み・サンプルに戻す・シーズンの削除・シーズンの初期化のあとは、共有にも反映するかを聞くようにした。「いいえ」なら共有からログアウトし、このPCだけに残す。",
   "共有に保存するとき、生徒かユニットの数が半分より減るなら、確かめてから送るようにした。受け口は上書きの前に前の版を残す（直近30版）。",
