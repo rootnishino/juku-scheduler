@@ -20,6 +20,12 @@
   nav button{border:1px solid transparent;background:transparent;padding:7px 13px;border-radius:8px;
              cursor:pointer;font-size:13px;color:var(--muted);font-weight:600}
   nav button.active{background:var(--accent-soft);color:var(--accent)}
+  /* 未保存の時間割の変更があるときだけ見える保存ボタン。場所は最初から取っておく */
+  #unsavedBar{margin-left:auto;display:flex;gap:6px;align-items:center;visibility:hidden}
+  #unsavedBar.on{visibility:visible}
+  #unsavedBar .note{font-size:12px;font-weight:700;color:#111}
+  #unsavedBar button.save-main{background:#111;color:#fff;border-color:#111}
+  #unsavedBar button.save-sub{background:#fff;color:#111;border-color:#111}
   main{margin:0 auto;padding:18px} /* 全タブとも画面幅いっぱいを使う */
   .panel{display:none}
   .panel.active{display:block}
@@ -954,6 +960,18 @@ function buildNav(){
     b.onclick=()=>showPanel(key);
     b.dataset.key=key; nav.appendChild(b);
   });
+  const bar=document.createElement("span"); bar.id="unsavedBar"; nav.appendChild(bar);
+  renderUnsavedBar();
+}
+// 時間割を手で動かしたあと、履歴に保存していない間だけタブの右端に保存ボタンを出す
+function renderUnsavedBar(){
+  const bar=document.getElementById("unsavedBar"); if(!bar) return;
+  const on=!!(lastResult&&lastResult.dirty);
+  const h=on&&lastResult.fromHistoryId?state.history.find(x=>x.id===lastResult.fromHistoryId):null;
+  bar.innerHTML= h
+    ? `<span class="note">「${esc(h.label)}」の変更は未保存</span><button class="save-main" onclick="overwriteHistory()">💾 上書き保存</button><button class="save-sub" onclick="saveHistory()">新しい候補として保存</button>`
+    : `<span class="note">時間割の変更は未保存</span><button class="save-main" onclick="saveHistory()">💾 履歴に保存</button><button class="save-sub" style="visibility:hidden">新しい候補として保存</button>`;
+  bar.classList.toggle("on",on);
 }
 function showPanel(key){
   document.querySelectorAll(".panel").forEach(p=>p.classList.toggle("active",p.dataset.panel===key));
@@ -1817,7 +1835,7 @@ function run(skipUndo){
   if(!skipUndo) pushUndo("時間割の生成");
   const t0=performance.now();
   const res=schedule();
-  lastResult=res;
+  lastResult=res; renderUnsavedBar();
   const ms=Math.round(performance.now()-t0);
   const totalNeed=state.units.reduce((a,u)=>a+uMin(u),0);
   const totalMax=state.units.reduce((a,u)=>a+uMax(u),0);
@@ -1844,6 +1862,7 @@ function startManual(){
     pushUndo("手動配置モードの開始");
     const occ=occFromPins();
     lastResult={occ, unplaced:[], staged:[], pinIssues:[], flexIssues:[], manual:true};
+    renderUnsavedBar();
     lastResult.flexIssues=reassignFlex(occ); // 固定コマに かけもち を反映
     const need=state.units.reduce((a,u)=>a+uMin(u),0);
     document.getElementById("runNote").textContent="手動配置モード：待機エリアのコマをグリッドへ（置いたコマは📌固定）";
@@ -2053,6 +2072,7 @@ const CHANGELOG=[
   "「すでに他のユニットが入ってるコマも移動先の対象になって、移動させたら入っているのは避難枠に押し出される」→ 全体時間割で、同じ講師の別ユニットが入っているマスもオレンジの点線で移動先として表示する。そこへドラッグ（またはクリック）すると、入っていたコマは待機エリアへ移り、動かしたコマが入る。待機エリアのチップから置くときも同じ。",
   "押し出されたコマが📌固定だった場合は、固定を外して待機エリアへ入れる。Ctrl+Z 1回で、移動と押し出しの両方が元に戻る。",
   "「ドラッグ先は講師と生徒全員が出席できるところがわかりやすくなってほしい」→ 移動先の色を分けた。講師と生徒全員が出席できる空きマスは緑の実線と緑の背景。押し出し先は紫の点線にし、押し出したあと全員が出席できるマスは背景も緑にする。条件違反があるマスは、空きマスならグレーの斜線、押し出し先なら紫の点線のみ。説明文に色の見本を付けた。押し出し先の枠は、メンバーが重なるコマのハイライト（オレンジ枠）と見分けられるよう、オレンジから紫に変えた。",
+  "「履歴を表示して少しでも操作をしたら、タブの端に目立つように保存ボタンが出てくるといい」→ 時間割を手で動かして、まだ履歴に保存していない間だけ、上のタブの右端に「未保存」と保存ボタンを出す。履歴から表示した候補なら「💾 上書き保存」（その候補を今の配置で置き換える）と「新しい候補として保存」の2つ。生成した結果なら「💾 履歴に保存」。保存すると消える。上書きもCtrl+Zで戻せる。",
   "「使い方の文が冗長」→ 結果画面と待機エリアの説明を、触っても分からないこと（色や枠の意味、押し出し、ドラッグだけでできること、取り消しのキー）だけに絞った。",
   "「青も弱い」→ 選んだコマの太い青枠を黒の太枠に、同じユニットのほかのコマの青枠を黒の点線枠に変えた。色ではなく、線の太さと形で見分けられる。",
   "「緑じゃなくて黄色にして」（緑と赤とピンクとグレーが区別つかない、という声）→ 移動先のマスを、明るい黄色と濃い茶色の枠にした。中のコマも同じ黄色で塗る。ほかのコマは薄くなるので、科目色の黄色（英語など）とは明るさで見分けられる。",
@@ -2751,6 +2771,7 @@ function reassignFlex(occ){
   return assignFlex(occ);
 }
 function afterManualEdit(){
+  lastResult.dirty=true; renderUnsavedBar();
   if(lastResult.manual) lastResult.flexIssues=reassignFlex(lastResult.occ); // 手動で置いたコマにも かけもち を反映
   else lastResult.flexIssues=checkFlexIssues(lastResult.occ);               // 編集後の過不足を点検し直す
   const needMin=state.units.reduce((a,u)=>a+uMin(u),0);
@@ -2887,6 +2908,26 @@ function occFromSessions(saved){
     if(ss.extra&&ss.extra.length) occ.sessions[occ.sessions.length-1].extra=ss.extra.slice(); });
   return occ;
 }
+function historyFields(res){
+  const sessions=res.occ.sessions.map(s=>({unitId:s.unitId,w:s.slot.w,d:s.slot.d,k:s.slot.k,extra:(s.extra||[]).slice()}));
+  const need=state.units.reduce((a,u)=>a+uMin(u),0);
+  return {
+    stats:{placed:res.occ.sessions.length, need, attend:attendCount(res.occ.sessions), unplaced:res.unplaced.reduce((a,x)=>a+x.remaining,0), soft:Math.round(softCost(res.occ)*10)/10},
+    unplaced:(()=>{ const m={}; res.unplaced.forEach(x=>m[x.unitId]=(m[x.unitId]||0)+x.remaining);
+      (res.staged||[]).forEach(x=>m[x.unitId]=(m[x.unitId]||0)+1); // 退避分も未配置として保存
+      return Object.entries(m).map(([unitId,remaining])=>({unitId,remaining})); })(),
+    sessions };
+}
+// 表示中の候補を、今の配置で置き換える
+function overwriteHistory(){
+  if(!lastResult) return;
+  const h=lastResult.fromHistoryId&&state.history.find(x=>x.id===lastResult.fromHistoryId);
+  if(!h){ saveHistory(); return; }
+  pushUndo(`「${h.label}」を上書き保存`);
+  Object.assign(h, historyFields(lastResult), {ts:Date.now()});
+  lastResult.dirty=false; save(); renderHistory(); renderUnsavedBar();
+  toast(`「${h.label}」を上書き保存しました`);
+}
 function saveHistory(){
   if(!lastResult){ toast("先に「時間割を生成」してください"); return; }
   const res=lastResult;
@@ -2901,7 +2942,9 @@ function saveHistory(){
       return Object.entries(m).map(([unitId,remaining])=>({unitId,remaining})); })(),
     sessions
   };
-  state.history.unshift(entry); save(); renderHistory(); toast("履歴に保存しました");
+  state.history.unshift(entry);
+  res.fromHistoryId=entry.id; res.dirty=false; // 以降の変更は、この候補への上書きになる
+  save(); renderHistory(); renderUnsavedBar(); toast(`「${entry.label}」として履歴に保存しました`);
 }
 function renderHistory(){
   const card=document.getElementById("historyCard"); const list=document.getElementById("historyList");
@@ -2938,7 +2981,8 @@ function undoSnapshot(heavy){
     result: lastResult? JSON.stringify({
       sessions:lastResult.occ.sessions.map(s=>({unitId:s.unitId,w:s.slot.w,d:s.slot.d,k:s.slot.k,extra:(s.extra||[]).slice(),pinned:!!s.pinned})),
       unplaced:lastResult.unplaced||[], staged:lastResult.staged||[], manual:!!lastResult.manual,
-      flexIssues:lastResult.flexIssues||[], pinIssues:lastResult.pinIssues||[]}) : null};
+      flexIssues:lastResult.flexIssues||[], pinIssues:lastResult.pinIssues||[],
+      fromHistoryId:lastResult.fromHistoryId||null, dirty:!!lastResult.dirty}) : null};
 }
 function pushUndo(label,heavy){
   undoStack.push(Object.assign({label},undoSnapshot(heavy)));
@@ -2960,8 +3004,9 @@ function undoLast(){
       const ns=occ.sessions[occ.sessions.length-1];
       if(ss.extra&&ss.extra.length) ns.extra=ss.extra.slice();
       if(ss.pinned) ns.pinned=true; });
-    lastResult={occ, unplaced:r.unplaced, staged:r.staged, manual:r.manual, flexIssues:r.flexIssues, pinIssues:r.pinIssues};
+    lastResult={occ, unplaced:r.unplaced, staged:r.staged, manual:r.manual, flexIssues:r.flexIssues, pinIssues:r.pinIssues, fromHistoryId:r.fromHistoryId||null, dirty:!!r.dirty};
   } else lastResult=null;
+  renderUnsavedBar();
   clearSel(); save(); renderAll();
   if(lastResult){ const need=state.units.reduce((a,u)=>a+uMin(u),0);
     renderStats(lastResult,need,lastResult.occ.sessions.length);
@@ -2981,7 +3026,8 @@ function viewHistory(id){
   const h=state.history.find(x=>x.id===id); if(!h) return;
   pushUndo("履歴の呼び出し");
   const occ=occFromSessions(h.sessions);
-  lastResult={occ, unplaced:(h.unplaced||[]).map(x=>({unitId:x.unitId,remaining:x.remaining})), pinIssues:[], staged:[]};
+  lastResult={occ, unplaced:(h.unplaced||[]).map(x=>({unitId:x.unitId,remaining:x.remaining})), pinIssues:[], staged:[], fromHistoryId:h.id, dirty:false};
+  renderUnsavedBar();
   lastResult.flexIssues=checkFlexIssues(occ); // 警告文は履歴に保存されないので配置から復元する
   const need=state.units.reduce((a,u)=>a+uMin(u),0);
   document.getElementById("runNote").textContent=`「${h.label}」を表示中`;
