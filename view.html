@@ -71,6 +71,7 @@ table.form{border-collapse:collapse;width:100%;table-layout:fixed;font-family:"Z
   <div>講師の番号と氏名で入ります（提出ページと同じものです）。</div>
   <label for="no">番号（数字）</label><input id="no" inputmode="numeric" autocomplete="off">
   <label for="nm">氏名（フルネーム）</label><input id="nm" autocomplete="off">
+  <label style="font-weight:normal"><input type="checkbox" id="noRemember" style="width:auto"> この端末に覚えない（塾の共用PCなど。タブを閉じると入り直し）</label>
   <button id="go">表示する</button>
   <div id="msg" class="err"></div>
 </div>
@@ -79,7 +80,7 @@ table.form{border-collapse:collapse;width:100%;table-layout:fixed;font-family:"Z
 <div id="tipbox" class="tipbox hidden" role="dialog" aria-live="polite"><button id="tipClose" type="button" aria-label="閉じる">×</button><b id="tipWhen"></b><div id="tipBody"></div></div>
 <div id="main" class="hidden">
   <div class="box sum" id="sum"></div>
-  <div class="tabs"><button data-f="proxy">代理入力</button><button data-f="all" class="on">全員</button><button data-f="unit">ユニット別</button><a href="student.html" style="margin-left:6px">自分の予定を出す</a></div>
+  <div class="tabs"><button data-f="proxy">代理入力</button><button data-f="all" class="on">全員</button><button data-f="unit">ユニット別</button><a href="student.html" style="margin-left:6px">自分の予定を出す</a><button id="logout" type="button" style="margin-left:12px">ログアウト</button></div>
   <div class="cards" id="cards"></div>
 </div>
 
@@ -91,6 +92,7 @@ const MARK = {x:"×", t:"△", q:"？"};
 const $ = id => document.getElementById(id);
 let cred = null, data = null, filter = "all", unitT = "", unitSel = "", personSel = "";
 
+function forget(){ try{ localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); }catch(_){} }
 function esc(s){ return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 async function post(body){
   const r = await fetch(ENDPOINT, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body: JSON.stringify(body)});
@@ -106,12 +108,15 @@ async function load(no, name, auto){
   $("loading").classList.add("hidden");
   if(!res.ok){
     back();
-    if(auto){ try{ localStorage.removeItem(KEY); }catch(_){} }
+    if(auto){ forget(); }
     $("msg").textContent = res.error === "not_found" ? "番号と氏名が合わないか、講師として登録されていません。" : "うまく表示できませんでした。";
     return;
   }
   cred = {no, name}; data = res;
-  try{ localStorage.setItem(KEY, JSON.stringify(cred)); }catch(_){}
+  // 「この端末に覚えない」なら、このタブの間だけ覚える（代理入力のページへ移っても使える）
+  try{ if($("noRemember").checked){ localStorage.removeItem(KEY); sessionStorage.setItem(KEY, JSON.stringify(cred)); }
+       else if(!sessionStorage.getItem(KEY)) localStorage.setItem(KEY, JSON.stringify(cred));
+       else sessionStorage.setItem(KEY, JSON.stringify(cred)); }catch(_){}
   $("login").classList.add("hidden"); $("main").classList.remove("hidden");
   render();
 }
@@ -304,7 +309,14 @@ document.querySelectorAll(".tabs button[data-f]").forEach(b => b.onclick = () =>
   document.querySelectorAll(".tabs button[data-f]").forEach(x => x.classList.toggle("on", x === b));
   render();
 });
-try{ const c = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem("winter2026_cred") || "null"); if(c && c.no && c.name) load(c.no, c.name, true); }catch(_){}
+$("logout").onclick = () => { forget(); cred = null; data = null; $("main").classList.add("hidden"); $("no").value = ""; $("nm").value = ""; $("login").classList.remove("hidden"); };
+// 代理入力のリンクを押したとき、画面に出ていた氏名を渡す（名簿の行がずれていたら、受け口が断る）
+document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest('a[href^="student.html#proxy="]'); if(!a || !data) return;
+  const ref = Number(a.getAttribute("href").split("=")[1]); const p = data.people.find(x => x.ref === ref);
+  if(p) try{ sessionStorage.setItem("winter2026_proxy_name_" + ref, p.name); }catch(_){}
+}, true);
+try{ const c = JSON.parse(sessionStorage.getItem(KEY) || localStorage.getItem(KEY) || "null"); if(c && c.no && c.name) load(c.no, c.name, true); }catch(_){}
 </script>
 </body>
 </html>

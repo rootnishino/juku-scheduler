@@ -81,7 +81,7 @@ def main():
             sh.row_dimensions[1].height=27
             sh.column_dimensions["B"].width=12    # 年
             sh.column_dimensions["C"].width=7     # 月
-            # 講師名（5人全員。5人目=神崎は自習室ブロック=デスクEに入れる）
+            # 講師名（5人全員。5人目は自習室ブロック=デスクEに入れる）
             for j,tc in enumerate(st["teachers"][:5]): set_val(sh,3,DESK_COL(j),tc["name"])
             set_val(sh,2,DESK_COL(4),"E")  # 5番目ブロックの見出しを「自習室」→「E」に
             # 中身クリア（学年/学習者/科目/備考 × D..W）

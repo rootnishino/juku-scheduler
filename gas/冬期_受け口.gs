@@ -8,8 +8,10 @@
  *   POST {action:"save", t:<生徒番号>, name:<氏名>, ...}  合えば予定を保存する（同じ番号なら上書き）
  *   POST {action:"appLoad", t, name}    講師だけ。時間割アプリ（index.html）の共有データを返す
  *   POST {action:"appMeta", t, name}    講師だけ。共有データの版の番号と、保存した人・日時だけを返す
- *   POST {action:"appSave", t, name, base:<読んだ版>, data:<JSON文字列>, force}
- *                                       講師だけ。共有データを保存する。base が今の版と違えば保存せず conflict を返す（force で上書き）
+ *   POST {action:"appSave", t, name, base:<読んだ版>, data:<JSON文字列>, force, allowShrink}
+ *                                       講師だけ。共有データを保存する。base が今の版と違えば保存せず conflict を返す（force で上書き）。
+ *                                       保存の前に、今の版を「アプリ保存_履歴」に写す（直近 APP_KEEP 版）。戻すときは アプリ保存を戻す(版の番号) を実行する。
+ *                                       シーズンが空のデータは断る。生徒・ユニットの数が半分より減るデータは、allowShrink が無ければ断る（shrink）
  * 氏名はURLに載せないため、どちらもPOSTで受けます。
  *
  * このスクリプトは、回答を溜めるスプレッドシートの「拡張機能 > Apps Script」に貼ります。
@@ -35,6 +37,8 @@ const CONFIG = {
   START: '2026-12-20', // 1週目の日曜日（日付の見出し用）
   APP: 'アプリ保存',  // 時間割アプリの共有データ。1行目＝版の番号・保存日時・保存した人・文字数、2行目から＝圧縮したデータ（手で触らない）
   APP_CHUNK: 40000,   // 1セルに入れる文字数（セルの上限は5万字）
+  APP_HIST: 'アプリ保存_履歴', // 上書きする前の版を1行ずつ残す。列: 版の番号 / 保存日時 / 保存した人 / 元の文字数 / 生徒数 / ユニット数 / データ（40000字ずつ）
+  APP_KEEP: 30,       // 「アプリ保存_履歴」に残す版の数
 };
 const ANSWER_HEADERS = ['合言葉', '氏名', '学年', '提出日時', '科目', '予定(JSON)', '補足', '保護者確認', '提出回数', '締切後'];
 const HISTORY_HEADERS = ['提出日時', '合言葉', '氏名', '学年', '科目', '予定(JSON)', '補足', '保護者確認', '締切後', '入力者'];
@@ -64,8 +68,8 @@ function doGet(e) {
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
+  let locked = false;
   try {
-    lock.waitLock(20000);
     const raw = (e && e.postData && e.postData.contents) || '';
     if (raw.length > CONFIG.APP_MAX_BODY) return json_({ ok: false, error: 'too_large' });
     let body;
@@ -75,6 +79,9 @@ function doPost(e) {
     let token = normalize_(body.t);
     let member = TOKEN_RE.test(token) ? findMember_(token, body.name) : null;
     if (!member) return json_({ ok: false, error: 'not_found' });
+    // 本人確認が済んでから順番待ちに入る（合わない要求で、ほかの人の提出を待たせない）
+    lock.waitLock(20000);
+    locked = true;
 
     // 講師は、一覧の「ref」を指定して、生徒の代わりに見る・出すことができる（履歴に入力者が残る）
     let actor = '';
@@ -82,6 +89,8 @@ function doPost(e) {
       if (member.grade !== TEACHER) return json_({ ok: false, error: 'not_found' });
       const target = memberByRef_(body.proxy);
       if (!target || target.grade === TEACHER) return json_({ ok: false, error: 'not_found' });
+      // 名簿の行を足したり並べ替えたりしたあとに、古い画面から別の生徒へ書き込まないよう、画面に出ていた氏名と照らす
+      if (body.proxyName != null && normalize_(body.proxyName) !== normalize_(target.name)) return json_({ ok: false, error: 'roster_changed' });
       actor = member.name;
       token = target.token;
       member = target;
@@ -116,7 +125,7 @@ function doPost(e) {
   } catch (err) {
     return json_({ ok: false, error: 'server' });
   } finally {
-    try { lock.releaseLock(); } catch (_) {}
+    if (locked) { try { lock.releaseLock(); } catch (_) {} }
   }
 }
 
@@ -138,6 +147,7 @@ function validateSubmission_(body, member, now) {
     if (!m) return fail_('bad_request');
     const w = Number(m[1]), d = Number(m[2]), k = Number(m[3]);
     if (w >= CONFIG.WEEKS || CONFIG.DOWS.indexOf(d) < 0 || CONFIG.KOMAS.indexOf(k) < 0) return fail_('bad_request');
+    if (keys[i] !== w + '_' + d + '_' + k) return fail_('bad_request');   // 「00_1_1」のような書き方は断る
     if (MARK_VALUES.indexOf(marks[keys[i]]) < 0) return fail_('bad_request');
     clean[keys[i]] = marks[keys[i]];
   }
@@ -165,6 +175,17 @@ function validateSubmission_(body, member, now) {
 }
 
 function fail_(code) { return { ok: false, error: code }; }
+
+// 利用者が入れた文字列をシートに書くとき、= + - @ で始まると数式として扱われるので、頭に ' を付けて文字列にする
+function cell_(v) {
+  const t = String(v == null ? '' : v);
+  return /^[=+\-@\t\r]/.test(t) ? "'" + t : t;
+}
+// cell_ で付けた ' がそのまま読めた場合に外す（文字列の書式のセルでは ' が値に残ることがある）
+function uncell_(v) {
+  const t = String(v == null ? '' : v);
+  return /^'[=+\-@\t\r]/.test(t) ? t.slice(1) : t;
+}
 
 /* ---------- シートの読み書き ---------- */
 // 全角・半角をそろえ、空白をすべて除く（「山田 太郎」と「山田太郎」を同じにする）
@@ -204,7 +225,7 @@ function findAnswerRow_(sh, token) {
   if (last < 2) return null;
   const rows = sh.getRange(2, 1, last - 1, ANSWER_HEADERS.length).getValues();
   for (let i = 0; i < rows.length; i++) {
-    if (String(rows[i][0]) === token) return { rowIndex: i + 2, values: rows[i] };
+    if (normalize_(rows[i][0]) === token) return { rowIndex: i + 2, values: rows[i] };
   }
   return null;
 }
@@ -222,7 +243,7 @@ function findAnswer_(token) {
     data: {
       subjects: String(v[4] || '') ? String(v[4]).split('・') : [],
       marks: marks,
-      memo: String(v[6] || ''),
+      memo: uncell_(v[6] || ''),
       parentOk: String(v[7]) === '済',
     },
   };
@@ -233,11 +254,11 @@ function saveAnswer_(token, member, rec, when, late, actor) {
   const hit = findAnswerRow_(sh, token);
   const count = hit ? Number(hit.values[8] || 0) + 1 : 1;
   const row = [token, member.name, member.grade, when, rec.subjects.join('・'),
-    JSON.stringify(rec.marks), rec.memo, rec.parentOk ? '済' : '', count, late ? '締切後' : ''];
+    JSON.stringify(rec.marks), cell_(rec.memo), rec.parentOk ? '済' : '', count, late ? '締切後' : ''];
   if (hit) sh.getRange(hit.rowIndex, 1, 1, row.length).setValues([row]);
   else sh.appendRow(row);
   appendHistory_([when, token, member.name, member.grade, rec.subjects.join('・'),
-    JSON.stringify(rec.marks), rec.memo, rec.parentOk ? '済' : '', late ? '締切後' : '', actor || '']);
+    JSON.stringify(rec.marks), cell_(rec.memo), rec.parentOk ? '済' : '', late ? '締切後' : '', actor || '']);
 }
 
 // 提出のたびに「履歴」シートの末尾へ1行足す。足せなくても、提出そのものは成功させる
@@ -256,15 +277,15 @@ function overviewData_() {
   const roster = ros && ros.getLastRow() >= 2 ? ros.getRange(2, 1, ros.getLastRow() - 1, ROSTER_HEADERS.length).getValues() : [];
   const answers = {};
   if (ansSh && ansSh.getLastRow() >= 2) {
-    ansSh.getRange(2, 1, ansSh.getLastRow() - 1, ANSWER_HEADERS.length).getValues().forEach(function (r) { answers[String(r[0])] = r; });
+    ansSh.getRange(2, 1, ansSh.getLastRow() - 1, ANSWER_HEADERS.length).getValues().forEach(function (r) { answers[normalize_(r[0])] = r; });
   }
   const people = roster.map(function (rr, i) {
-    const a = answers[String(rr[0])];
+    const a = answers[normalize_(rr[0])];
     const p = { ref: i + 2, name: String(rr[2]).trim(), grade: String(rr[3]).trim(), submitted: !!a };
     if (a) {
       let marks = {};
       try { marks = JSON.parse(String(a[5] || '{}')); } catch (_) {}
-      p.at = String(a[3]); p.subjects = String(a[4] || ''); p.memo = String(a[6] || ''); p.late = !!String(a[9] || ''); p.marks = marks;
+      p.at = String(a[3]); p.subjects = String(a[4] || ''); p.memo = uncell_(a[6] || ''); p.late = !!String(a[9] || ''); p.marks = marks;
     }
     return p;
   });
@@ -337,15 +358,37 @@ function appLoad_(withData) {
   return out;
 }
 
+// 共有データの大きさの目安（生徒とユニットの数）。名簿は app.shared にあり、古い形ではシーズンごとにある
+function appCounts_(app) {
+  const sh = app && app.shared;
+  const first = app && app.seasons && app.seasons[0] && app.seasons[0].data || {};
+  const st = (sh && sh.students) || first.students || [];
+  const un = (sh && sh.units) || first.units || [];
+  return { students: Array.isArray(st) ? st.length : 0, units: Array.isArray(un) ? un.length : 0 };
+}
+
 function appSave_(body, member, now) {
   if (typeof body.data !== 'string' || !body.data) return fail_('bad_request');
   let parsed;
   try { parsed = JSON.parse(body.data); } catch (_) { return fail_('bad_request'); }
   if (!parsed || !parsed.app || !Array.isArray(parsed.app.seasons)) return fail_('bad_request');
+  if (!parsed.app.seasons.length) return fail_('empty');   // シーズンが1つもないデータは、force でも受けない
   const sh = appSheet_();
   const meta = appMetaOf_(sh);
   if (body.force !== true && Number(body.base) !== meta.rev) {
     return { ok: false, error: 'conflict', rev: meta.rev, savedAt: meta.savedAt, savedBy: meta.savedBy };
+  }
+  const cnt = appCounts_(parsed.app);
+  let prev = null;
+  if (meta.rev > 0) {
+    const old = appLoad_(true).data;
+    try { prev = appCounts_(JSON.parse(old).app); } catch (_) {}
+    // 生徒かユニットが半分より減るときは、画面で確かめてから送ってもらう（誤操作で名簿が消えるのを防ぐ）
+    if (prev && body.allowShrink !== true &&
+      ((prev.students >= 4 && cnt.students * 2 < prev.students) || (prev.units >= 4 && cnt.units * 2 < prev.units))) {
+      return { ok: false, error: 'shrink', before: prev, after: cnt };
+    }
+    appKeepHistory_(sh, meta, prev);
   }
   const gz = Utilities.gzip(Utilities.newBlob(body.data, 'application/json'));
   const b64 = Utilities.base64Encode(gz.getBytes());
@@ -357,6 +400,50 @@ function appSave_(body, member, now) {
   sh.getRange(2, 1, rows.length, 1).setNumberFormat('@').setValues(rows);
   sh.getRange(1, 1, 1, 4).setValues([[String(rev), when, member.name, String(body.data.length)]]);
   return { ok: true, rev: rev, savedAt: when, savedBy: member.name };
+}
+
+// 上書きする前の版を「アプリ保存_履歴」の2行目に入れる（新しい版が上）。APP_KEEP 版より古いものは消す
+function appKeepHistory_(sh, meta, counts) {
+  const ss = SpreadsheetApp.getActive();
+  let hs = ss.getSheetByName(CONFIG.APP_HIST);
+  if (!hs) {
+    hs = ss.insertSheet(CONFIG.APP_HIST);
+    hs.getRange(1, 1, 1, 7).setValues([['版の番号', '保存日時', '保存した人', '元の文字数', '生徒数', 'ユニット数', 'データ（手で触らない）']]);
+    hs.setFrozenRows(1);
+    hs.hideSheet();
+  }
+  const last = sh.getLastRow();
+  if (last < 2) return;
+  const chunks = sh.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return String(r[0]); });
+  const head = sh.getRange(1, 1, 1, 4).getValues()[0].map(String);
+  const row = head.concat([String(counts ? counts.students : ''), String(counts ? counts.units : '')], chunks);
+  hs.insertRowBefore(2);
+  if (hs.getMaxColumns() < row.length) hs.insertColumnsAfter(hs.getMaxColumns(), row.length - hs.getMaxColumns());
+  hs.getRange(2, 1, 1, row.length).setNumberFormat('@').setValues([row]);
+  const extra = hs.getLastRow() - 1 - CONFIG.APP_KEEP;
+  if (extra > 0) hs.deleteRows(2 + CONFIG.APP_KEEP, extra);
+}
+
+// 手で実行する：「アプリ保存_履歴」にある版を、共有データの新しい版として戻す。
+// 例：アプリ保存を戻す(25) を実行すると、版25の中身が新しい版として保存され、講師が画面に戻ったときに読み込まれる
+function アプリ保存を戻す(rev) {
+  const ss = SpreadsheetApp.getActive();
+  const hs = ss.getSheetByName(CONFIG.APP_HIST);
+  if (!hs || hs.getLastRow() < 2) throw new Error('「' + CONFIG.APP_HIST + '」に版がありません');
+  const rows = hs.getRange(2, 1, hs.getLastRow() - 1, hs.getLastColumn()).getValues();
+  const hit = rows.filter(function (r) { return String(r[0]) === String(rev); })[0];
+  if (!hit) throw new Error('版 ' + rev + ' が見つかりません。残っている版：' + rows.map(function (r) { return r[0]; }).join(', '));
+  const chunks = hit.slice(6).map(String).filter(function (c) { return c; });
+  const sh = appSheet_();
+  const meta = appMetaOf_(sh);
+  let prev = null;
+  try { prev = appCounts_(JSON.parse(appLoad_(true).data).app); } catch (_) {}
+  appKeepHistory_(sh, meta, prev);
+  const now = new Date(), when = Utilities.formatDate(now, 'Asia/Tokyo', 'yyyy-MM-dd HH:mm:ss');
+  if (sh.getLastRow() >= 2) sh.getRange(2, 1, sh.getLastRow() - 1, 1).clearContent();
+  sh.getRange(2, 1, chunks.length, 1).setNumberFormat('@').setValues(chunks.map(function (c) { return [c]; }));
+  sh.getRange(1, 1, 1, 4).setValues([[String(meta.rev + 1), when, '版' + rev + 'から戻した', String(hit[3])]]);
+  Logger.log('版 ' + rev + ' を、版 ' + (meta.rev + 1) + ' として戻しました');
 }
 
 /* ---------- 一覧シート（全員の予定を1枚で見る） ---------- */
@@ -372,7 +459,7 @@ function rebuildOverview_(loud) {
     const roster = ros.getRange(2, 1, ros.getLastRow() - 1, ROSTER_HEADERS.length).getValues();
     const answers = {};
     if (ansSh && ansSh.getLastRow() >= 2) {
-      ansSh.getRange(2, 1, ansSh.getLastRow() - 1, ANSWER_HEADERS.length).getValues().forEach(function (r) { answers[String(r[0])] = r; });
+      ansSh.getRange(2, 1, ansSh.getLastRow() - 1, ANSWER_HEADERS.length).getValues().forEach(function (r) { answers[normalize_(r[0])] = r; });
     }
     const slots = [];
     for (let w = 0; w < CONFIG.WEEKS; w++) CONFIG.DOWS.forEach(function (d) { CONFIG.KOMAS.forEach(function (k) { slots.push([w, d, k]); }); });
@@ -390,8 +477,8 @@ function rebuildOverview_(loud) {
     const GREEN = '#e6f4e6', RED = '#f4b6b6', YEL = '#fde7a6', BLUE = '#cfe3f7', GRAY = '#eeeeee';
     const MARK = { x: ['×', RED], t: ['△', YEL], q: ['？', BLUE] };
     roster.forEach(function (rr) {
-      const token = String(rr[0]), a = answers[token];
-      const row = [String(rr[2]), String(rr[3])], bg = [];
+      const token = normalize_(rr[0]), a = answers[token];
+      const row = [cell_(rr[2]), cell_(rr[3])], bg = [];
       for (let i = 0; i < FIX.length; i++) bg.push(a ? '#ffffff' : GRAY);
       if (!a) {
         row.push('未提出', '', '', '', '');
@@ -405,7 +492,7 @@ function rebuildOverview_(loud) {
           if (m && m[0] === '×') nx++;
           return m || ['', GREEN];
         });
-        row.push(String(a[9] || '') ? '提出済（締切後）' : '提出済', String(a[3]), (slots.length - nx) + '/' + slots.length, String(a[4]), String(a[6]));
+        row.push(String(a[9] || '') ? '提出済（締切後）' : '提出済', String(a[3]), (slots.length - nx) + '/' + slots.length, String(a[4]), cell_(uncell_(a[6])));
         cells.forEach(function (c) { row.push(c[0]); bg.push(c[1]); });
       }
       values.push(row); colors.push(bg);
@@ -417,6 +504,7 @@ function rebuildOverview_(loud) {
     let sh = target.getSheetByName(CONFIG.OVERVIEW) || target.insertSheet(CONFIG.OVERVIEW);
     sh.clear();
     if (sh.getMaxColumns() < nCols) sh.insertColumnsAfter(sh.getMaxColumns(), nCols - sh.getMaxColumns());
+    sh.getRange(1, 1, sh.getMaxRows(), nCols).setNumberFormat('@');   // 書いた値を数式や日付にしない
     sh.getRange(1, 1, 2, nCols).setValues([head1, head2]).setBackground('#dddddd').setFontWeight('bold').setHorizontalAlignment('center');
     sh.getRange(3, 1, values.length, nCols).setValues(values).setBackgrounds(colors);
     sh.getRange(3, FIX.length + 1, values.length, slots.length).setHorizontalAlignment('center');

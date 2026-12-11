@@ -601,13 +601,22 @@ function ensureShared(){
   }
   app.seasons.forEach(se=>{ se.data.teachers=app.shared.teachers; se.data.students=app.shared.students; se.data.units=app.shared.units; });
 }
-function save(){ SW=null; localStorage.setItem(LS_KEY, JSON.stringify(app)); syncSchedule();
+// 名前などに < > " ' ` が入っていると、画面に出したときにHTMLとして読まれる（共有で他の講師の画面にも広がる）ので、保存の前に外す
+function stripHtmlChars(o){
+  if(!o||typeof o!=="object") return;
+  for(const k of Object.keys(o)){ const v=o[k];
+    if(typeof v==="string"){ if(/[<>"'`]/.test(v)) o[k]=v.replace(/[<>"'`]/g,""); }
+    else if(v&&typeof v==="object") stripHtmlChars(v); }
+}
+let _syncHold=false; // 読み込み・復元などのあと、共有へ送るかを聞くまで止める
+function save(kind){ SW=null; stripHtmlChars(app); localStorage.setItem(LS_KEY, JSON.stringify(app)); if(!_syncHold) syncSchedule(kind);
   if(typeof backupDir!=="undefined" && backupDir){ clearTimeout(_bkTimer); _bkTimer=setTimeout(autoBackup, 2500); } }
 function loadApp(){
   try{ const s=localStorage.getItem(LS_KEY); if(s) app=JSON.parse(s); }catch(e){}
   if(!app||!app.seasons||!app.seasons.length){
     app={currentId:"se1", seasons:[{id:"se1",name:"2026 夏期講習",ts:Date.now(),data:sampleState()}]};
   }
+  stripHtmlChars(app);
   if(!app.seasons.some(s=>s.id===app.currentId)) app.currentId=app.seasons[0].id;
   app.seasons.forEach(se=>migrateData(se.data));
   ensureShared();
@@ -626,7 +635,15 @@ function renameSeason(name){ currentSeason().name=name||"（無名）"; save(); 
 function newSeason(){ const id=uid("se"); app.seasons.push({id,name:"新しいシーズン",ts:Date.now(),data:blankState()}); app.currentId=id; ensureShared(); bindState(); save(); renderSeasonBar(); renderAll(); showPanel("config"); toast("新しいシーズンを作成しました（講師・生徒・ユニットは共有名簿を使います）"); }
 function duplicateSeason(){ const cur=currentSeason(); const id=uid("se"); app.seasons.push({id,name:cur.name+" のコピー",ts:Date.now(),data:JSON.parse(JSON.stringify(cur.data))}); app.currentId=id; ensureShared(); bindState(); save(); renderSeasonBar(); renderAll(); toast("複製しました"); }
 function deleteSeason(){ if(app.seasons.length<=1){ toast("最後のシーズンは削除できません"); return; }
-  askConfirm(`シーズン「${currentSeason().name}」を削除しますか？（元に戻せません）`,()=>{ app.seasons=app.seasons.filter(s=>s.id!==app.currentId); app.currentId=app.seasons[0].id; bindState(); save(); renderSeasonBar(); renderAll(); toast("削除しました"); }); }
+  askConfirm(`シーズン「${currentSeason().name}」を削除しますか？（元に戻せません）`,()=>{ app.seasons=app.seasons.filter(s=>s.id!==app.currentId); app.currentId=app.seasons[0].id; bindState(); saveHeld(); renderSeasonBar(); renderAll(); toast("削除しました"); syncAskBulk("シーズンの削除"); }); }
+// まとめて置き換える操作のあと：このPCには保存し、共有へ送るかは聞いてから決める
+function saveHeld(){ _syncHold=true; try{ save(); }finally{ _syncHold=false; } }
+function syncAskBulk(what){
+  if(!SYNC.cred) return;
+  askConfirm(`${what}を、共有にも反映しますか？ 反映すると、ほかの講師の画面のデータも置き換わります。「いいえ」なら共有からログアウトし、このPCだけに残します。`,
+    ()=>{ syncSchedule(); },
+    ()=>{ SYNC.cred=null; clearTimeout(SYNC.timer); try{ localStorage.removeItem(SYNC_CRED_KEY); }catch(_){} SYNC.dirty=true; syncSaveMeta(); syncSetStatus(""); toast("共有からログアウトしました。このPCだけに保存されています"); });
+}
 
 /* ---------- バックアップ（フォルダ自動保存＋ファイル書き出し・読み込み） ---------- */
 const FS_OK = "showDirectoryPicker" in window;
@@ -690,8 +707,9 @@ async function openRestore(){
   else list.innerHTML=items.map(it=>{ const d=new Date(it.mtime); const p=n=>String(n).padStart(2,"0");
     const t=`${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
     return `<div style="display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding:7px 4px">
-      <span style="flex:1;word-break:break-all">${it.name}</span><span class="muted" style="font-size:12px;white-space:nowrap">${t}</span>
-      <button class="btn small primary" onclick="restoreFromFolder('${it.name.replace(/'/g,"\\'")}')">復元</button></div>`; }).join("");
+      <span style="flex:1;word-break:break-all">${esc(it.name)}</span><span class="muted" style="font-size:12px;white-space:nowrap">${t}</span>
+      <button class="btn small primary" data-restore="${esc(it.name)}">復元</button></div>`; }).join("");
+  list.querySelectorAll("[data-restore]").forEach(b=>b.onclick=()=>restoreFromFolder(b.dataset.restore));
   document.getElementById("restoreModal").classList.add("open");
 }
 async function restoreFromFolder(name){
@@ -702,7 +720,7 @@ function closeRestore(){ document.getElementById("restoreModal").classList.remov
 function updateBackupUI(){
   const bar=document.getElementById("bkBar"); if(!bar) return;
   if(FS_OK&&backupDir){
-    bar.innerHTML=`<span>📁 バックアップ先：<b>${backupDir.name}</b></span>
+    bar.innerHTML=`<span>📁 バックアップ先：<b>${esc(backupDir.name)}</b></span>
       <span class="muted" id="bkStatus" style="font-size:12px"></span>
       <button class="btn small" onclick="exportBackup()">💾 今すぐ保存</button>
       <button class="btn small" onclick="openRestore()">📂 復元…</button>
@@ -727,9 +745,9 @@ function importBackup(file){
       app=incoming;
       if(!app.seasons.some(s=>s.id===app.currentId)) app.currentId=app.seasons[0].id;
       app.seasons.forEach(se=>migrateData(se.data));
-      ensureShared();
-      bindState(); save(); renderSeasonBar(); renderAll(); showPanel("config");
-      toast("バックアップを復元しました");
+      ensureShared(); stripHtmlChars(app);
+      bindState(); saveHeld(); renderSeasonBar(); renderAll(); showPanel("config");
+      toast("バックアップを復元しました"); syncAskBulk("バックアップの読み込み");
     });
   };
   reader.readAsText(file);
@@ -740,8 +758,8 @@ function resetSample(){ askConfirm("このシーズンをサンプルデータ�
   app.shared.teachers.splice(0,app.shared.teachers.length,...smp.teachers);
   app.shared.students.splice(0,app.shared.students.length,...smp.students);
   app.shared.units.splice(0,app.shared.units.length,...smp.units);
-  currentSeason().data=smp; ensureShared(); bindState(); save(); renderAll(); toast("サンプルデータに戻しました"); }); }
-function clearAll(){ askConfirm("このシーズンの時間割・登校/出勤可能・かけもち・履歴を消去します（講師・生徒・ユニットの名簿は全シーズン共有のため残ります）。よろしいですか？",()=>{ pushUndo("シーズンの初期化",true); currentSeason().data=blankState(); ensureShared(); bindState(); save(); renderAll(); toast("このシーズンを初期化しました（名簿は保持）"); }); }
+  currentSeason().data=smp; ensureShared(); bindState(); saveHeld(); renderAll(); toast("サンプルデータに戻しました"); syncAskBulk("サンプルデータへの置き換え"); }); }
+function clearAll(){ askConfirm("このシーズンの時間割・登校/出勤可能・かけもち・履歴を消去します（講師・生徒・ユニットの名簿は全シーズン共有のため残ります）。よろしいですか？",()=>{ pushUndo("シーズンの初期化",true); currentSeason().data=blankState(); ensureShared(); bindState(); saveHeld(); renderAll(); toast("このシーズンを初期化しました（名簿は保持）"); syncAskBulk("シーズンの初期化"); }); }
 
 /* ---------- ユーティリティ ---------- */
 const uid = (p)=> p+Math.random().toString(36).slice(2,8);
@@ -839,6 +857,7 @@ function syncApply(text, rev){
   SYNC.applying=true;
   try{
     const keep=app&&app.currentId;
+    stripHtmlChars(incoming);
     app=incoming;
     if(keep&&app.seasons.some(s=>s.id===keep)) app.currentId=keep;
     if(!app.seasons.some(s=>s.id===app.currentId)) app.currentId=app.seasons[0].id;
@@ -867,7 +886,7 @@ async function syncOpen(manual){
   }
   if(res.rev===SYNC.rev){
     if(SYNC.dirty) await syncPush(false); else syncSetStatus(`共有と同じです（最後の保存：${res.savedBy} ${res.savedAt}）`);
-  }else if(SYNC.dirty&&SYNC.rev>0){
+  }else if(SYNC.dirty&&SYNC.rev>0&&!SYNC.importOnly){
     syncShowConflict(res);
     return;
   }else{
@@ -875,8 +894,13 @@ async function syncOpen(manual){
   }
   await syncImportAnswers(false);
 }
-function syncSchedule(){
-  if(SYNC.applying||!SYNC.cred) return;
+function syncSchedule(kind){
+  if(SYNC.applying) return;
+  // 取り込みだけの変更か（ぶつかったときに、共有の版を開いて取り込み直せば済む）
+  if(!SYNC.dirty) SYNC.importOnly=(kind==="import"); else if(kind!=="import") SYNC.importOnly=false;
+  if(!SYNC.cred){ // ログアウト中でも、共有を使ったことのあるPCなら「未送信の変更あり」を覚えておく（次のログインで確認を出す）
+    if(SYNC.rev>0&&!SYNC.dirty){ SYNC.dirty=true; SYNC.importOnly=false; syncSaveMeta(); }
+    return; }
   SYNC.dirty=true; syncSaveMeta(); renderSyncBar();
   clearTimeout(SYNC.timer); SYNC.timer=setTimeout(()=>syncPush(false),2500);
 }
@@ -885,12 +909,26 @@ async function syncPush(force){
   if(SYNC.busy){ clearTimeout(SYNC.timer); SYNC.timer=setTimeout(()=>syncPush(force),1500); return; }
   SYNC.busy=true; syncSetStatus("共有に保存中…");
   let res;
-  try{ res=await syncPost({action:"appSave", base:SYNC.rev, force:!!force, data:backupJson()}); }
+  try{ res=await syncPost({action:"appSave", base:SYNC.rev, force:!!force, allowShrink:!!SYNC.allowShrink, data:backupJson()}); }
   catch(e){ SYNC.busy=false; syncSetStatus("共有に保存できませんでした（このPCには保存されています。次の変更でもう一度送ります）"); return; }
   SYNC.busy=false;
-  if(res.ok){ SYNC.rev=res.rev; SYNC.dirty=false; syncSaveMeta(); syncSetStatus(`共有に保存 ✓ ${syncHHMM()}`); return; }
-  if(res.error==="conflict"){ syncShowConflict(res); return; }
-  syncSetStatus("共有に保存できませんでした（"+res.error+"）");
+  if(res.ok){ SYNC.rev=res.rev; SYNC.dirty=false; SYNC.importOnly=false; SYNC.allowShrink=false; SYNC.failCount=0; syncSaveMeta(); syncSetStatus(`共有に保存 ✓ ${syncHHMM()}`); return; }
+  if(res.error==="conflict"){
+    if(SYNC.importOnly){ // 提出回答の取り込みだけなら、共有の版を開いて取り込み直す（ほかの講師の変更を消さない）
+      let r2; try{ r2=await syncPost({action:"appLoad"}); }catch(e){ syncShowConflict(res); return; }
+      if(r2.ok&&r2.rev&&syncApply(r2.data,r2.rev)){ syncSetStatus(`共有の版を開きました（${r2.savedBy} ${r2.savedAt}）`); await syncImportAnswers(false); return; }
+    }
+    syncShowConflict(res); return; }
+  if(res.error==="shrink"){
+    const b=res.before||{}, a=res.after||{};
+    askConfirm(`共有のデータと比べて、生徒が ${b.students}人→${a.students}人、ユニットが ${b.units}件→${a.units}件に減ります。このまま共有に保存しますか？（前の版は受け口に残ります）`,
+      ()=>{ SYNC.allowShrink=true; syncPush(force); },
+      ()=>{ syncSetStatus("共有には保存していません（このPCには保存されています）"); });
+    return; }
+  SYNC.failCount=(SYNC.failCount||0)+1;
+  const why={too_large:"データが大きすぎます。古いシーズンや履歴を消してから、もう一度保存してください",empty:"シーズンが1つもありません"}[res.error]||res.error;
+  syncSetStatus("共有に保存できませんでした（"+why+"）");
+  if(res.error==="too_large"||SYNC.failCount>=2) toast("⚠ 共有に保存できませんでした："+why,8000);
 }
 function syncShowConflict(res){
   SYNC.conflict=res;
@@ -900,19 +938,27 @@ function syncShowConflict(res){
 }
 async function syncResolve(which){
   document.getElementById("syncConflictModal").classList.remove("open");
-  if(which==="mine"){ await syncPush(true); return; }
+  if(which==="mine"){ // 上書きする前に、共有の版をファイルに残す（あとで見比べたり戻したりできるように）
+    try{ const r=await syncPost({action:"appLoad"});
+      if(r.ok&&r.data){ const blob=new Blob([r.data],{type:"application/json"}); const a=document.createElement("a");
+        a.href=URL.createObjectURL(blob); a.download=`時間割データ_上書き前の共有版_${r.rev}_${bkStamp()}.json`; a.click(); URL.revokeObjectURL(a.href);
+        toast("上書きする前の共有の版を、ファイルにダウンロードしました",5000); } }catch(_){}
+    await syncPush(true); return; }
   let res; try{ res=await syncPost({action:"appLoad"}); }catch(e){ syncSetStatus("つながりませんでした"); return; }
   if(res.ok&&res.rev&&syncApply(res.data,res.rev)){ syncSetStatus(`共有の版を開きました（${res.savedBy} ${res.savedAt}）`); await syncImportAnswers(false); }
 }
 // 画面に戻ったとき：未送信の変更がなく、共有が新しくなっていれば読み直す
 async function syncCheckRemote(){
-  if(!SYNC.cred||SYNC.busy||SYNC.dirty) return;
+  if(_staleTab){ handleStaleTab(); return; }
+  if(!SYNC.cred||SYNC.busy) return;
+  if(lastResult&&lastResult.dirty) return; // 時間割の手直しを保存していない間は、共有の版で置き換えない
+  if(SYNC.dirty&&!SYNC.importOnly) return;
   let res; try{ res=await syncPost({action:"appMeta"}); }catch(e){ return; }
   if(res.ok&&res.rev!==SYNC.rev) await syncOpen(false); else await syncImportAnswers(false);
 }
 // 提出回答の取り込み：提出日時が前回と違う人だけ、登校（出勤）可能時間を上書きする
 function syncNorm(v){ return String(v==null?"":v).normalize("NFKC").replace(/\s+/g,""); }
-async function syncImportAnswers(manual){
+async function syncImportAnswers(manual,forceEdited){
   if(!SYNC.cred) return;
   let res; try{ res=await syncPost({action:"overview"}); }catch(e){ if(manual) toast("提出回答を読めませんでした"); return; }
   if(!res.ok){ if(manual) toast("提出回答を読めませんでした（"+res.error+"）"); return; }
@@ -926,29 +972,81 @@ async function syncImportAnswers(manual){
   const komaIds=(res.komas&&res.komas.length?res.komas:d.komas.map(k=>k.id)), dows=(res.dows&&res.dows.length?res.dows:d.openDows);   // 受け口の曜日・コマで読む（開校曜日の設定に左右されない）
   const toAvail=(marks)=>{ const av={}; for(let w=0;w<res.weeks;w++) dows.forEach(dd=>komaIds.forEach(k=>{
     const key=`${w}_${dd}_${k}`, v=marks[key]; if(v==="x") return; av[key]=(v==="t"||v==="q")?2:true; })); return av; };
-  const changed=[], unknown=[];
+  const changed=[], unknown=[], held=[];
   res.people.forEach(p=>{
     if(!p.submitted) return;
     const key=syncNorm(p.name);
     if(d.answerSync[key]===p.at) return;
     if(p.grade==="講師"){
-      const t=d.teachers.find(t=>key.startsWith(syncNorm(t.name)));
+      // 氏名が同じ講師を優先し、なければ名字（アプリの講師名）が前に一致する講師。候補が2人以上なら取り込まない
+      let t=d.teachers.find(t=>syncNorm(t.name)===key);
+      if(!t){ const c=d.teachers.filter(t=>syncNorm(t.name)&&key.startsWith(syncNorm(t.name))); t=c.length===1?c[0]:null; }
       if(!t){ unknown.push(p.name+"先生"); return; }
+      if(d.availEdited&&d.availEdited["t:"+t.id]&&!forceEdited){ held.push(t.name+"先生"); return; }
       d.teacherAvailability[t.id]=toAvail(p.marks||{});
+      if(d.availEdited) delete d.availEdited["t:"+t.id];
       changed.push(t.name+"先生");
     }else{
       const s=sByName[key];
       if(!s){ unknown.push(p.name); return; }
+      if(d.availEdited&&d.availEdited["s:"+s.id]&&!forceEdited){ held.push(s.name); return; }
       d.availability[s.id]=toAvail(p.marks||{}); s.submitted=true;
+      if(d.availEdited) delete d.availEdited["s:"+s.id];
       changed.push(s.name);
     }
     d.answerSync[key]=p.at;
   });
   if(changed.length){
-    save(); renderAll();
+    save("import"); renderAll();
     toast(`提出回答を取り込みました（${changed.length}人：${changed.slice(0,6).join("、")}${changed.length>6?" ほか":""}）`);
   }else if(manual) toast("新しい提出回答はありません");
   if(unknown.length&&manual) toast("アプリにいない人の回答がありました："+unknown.join("、"));
+  // アプリで手直しした人の新しい提出は、自動では取り込まず、聞いてから置き換える
+  if(held.length&&(manual||!syncImportAnswers._asked)){
+    syncImportAnswers._asked=true;
+    askConfirm(`アプリで登校（出勤）可能時間を直した人から、新しい提出があります：${held.join("、")}。提出の内容で置き換えますか？（「いいえ」なら、アプリで直した内容のままにします）`,
+      ()=>syncImportAnswers(true,true));
+  }
+}
+// 同じブラウザの別のタブが保存したら、このタブのデータは古い。戻ってきたときに読み直す
+let _staleTab=false;
+window.addEventListener("storage",e=>{ if(e.key===LS_KEY&&e.newValue!==null) _staleTab=true; });
+function handleStaleTab(){
+  if(document.visibilityState!=="visible") return;
+  const go=()=>{ _staleTab=false; window.removeEventListener("beforeunload",warnUnsaved); location.reload(); };
+  if(lastResult&&lastResult.dirty){
+    askConfirm("別のタブでデータが変わりました。読み直しますか？（このタブで保存していない時間割の手直しは、下書きとして残ります）",go,()=>{ _staleTab=false; });
+  }else go();
+}
+// 時間割の手直しを保存していない間は、閉じる・再読み込みの前に確かめる
+function warnUnsaved(e){ if(lastResult&&lastResult.dirty){ e.preventDefault(); e.returnValue=""; } }
+window.addEventListener("beforeunload",warnUnsaved);
+// 手直しの下書き：保存していない手直しを、このPCに残しておく（スマホでタブが閉じられても戻せる）
+const DRAFT_KEY="juku_scheduler_result_draft";
+function saveResultDraft(){
+  try{
+    if(!lastResult) return;
+    if(!lastResult.dirty){ localStorage.removeItem(DRAFT_KEY); return; }
+    const f=historyFields(lastResult);
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({seasonId:app.currentId, ts:Date.now(), fromHistoryId:lastResult.fromHistoryId||null,
+      manual:!!lastResult.manual, sessions:f.sessions, unplaced:lastResult.unplaced||[], staged:lastResult.staged||[]}));
+  }catch(_){}
+}
+function offerResultDraft(){
+  let dr=null; try{ dr=JSON.parse(localStorage.getItem(DRAFT_KEY)||"null"); }catch(_){}
+  if(!dr||dr.seasonId!==app.currentId||!Array.isArray(dr.sessions)) return;
+  const known=new Set(state.units.map(u=>u.id));
+  if(dr.sessions.some(x=>!known.has(x.unitId))){ localStorage.removeItem(DRAFT_KEY); return; } // ユニットが変わっていたら使えない
+  const d=new Date(dr.ts), hm=`${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;
+  askConfirm(`保存していない時間割の手直しがあります（${hm}）。開きますか？（「いいえ」なら捨てます）`,()=>{
+    const occ=occFromSessions(dr.sessions);
+    lastResult={occ, unplaced:dr.unplaced||[], staged:dr.staged||[], pinIssues:[], manual:dr.manual, fromHistoryId:dr.fromHistoryId, dirty:true};
+    lastResult.flexIssues=checkFlexIssues(occ);
+    const need=state.units.reduce((a,u)=>a+uMin(u),0);
+    showPanel("result");
+    document.getElementById("runNote").textContent="保存していない手直しを開きました（★履歴に保存できます）";
+    renderStats(lastResult,need,occ.sessions.length); renderViolations(lastResult); renderResultOutput(); renderRunTeacherStats(); renderUnsavedBar();
+  },()=>{ try{ localStorage.removeItem(DRAFT_KEY); }catch(_){} });
 }
 window.addEventListener("focus",()=>{ syncCheckRemote(); });
 document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") syncCheckRemote(); });
@@ -963,14 +1061,14 @@ function toast(msg,ms){
   const t=document.getElementById("toast"); t.textContent=msg; t.style.opacity="1"; _toastSeq++;
   clearTimeout(_toastTimer); _toastTimer=setTimeout(()=>t.style.opacity="0",ms||2200);
 }
-let _confirmCb=null;
-function askConfirm(msg,onYes){
-  document.getElementById("confirmMsg").textContent=msg; _confirmCb=onYes;
+let _confirmCb=null, _confirmNo=null;
+function askConfirm(msg,onYes,onNo){
+  document.getElementById("confirmMsg").textContent=msg; _confirmCb=onYes; _confirmNo=onNo||null;
   document.getElementById("confirmModal").classList.add("open");
 }
 function closeConfirm(ok){
   document.getElementById("confirmModal").classList.remove("open");
-  const cb=_confirmCb; _confirmCb=null; if(ok&&cb) cb();
+  const cb=_confirmCb, no=_confirmNo; _confirmCb=null; _confirmNo=null; if(ok&&cb) cb(); else if(!ok&&no) no();
 }
 
 /* ---------- ナビ ---------- */
@@ -997,6 +1095,7 @@ function renderUnsavedBar(){
     ? `<span class="note">「${esc(h.label)}」の変更は未保存</span><button class="save-main" onclick="overwriteHistory()">💾 上書き保存</button><button class="save-sub" onclick="saveHistory()">新しい候補として保存</button>`
     : `<span class="note">時間割の変更は未保存</span><button class="save-main" onclick="saveHistory()">💾 履歴に保存</button><button class="save-sub ph" style="visibility:hidden">新しい候補として保存</button>`;
   bar.classList.toggle("on",on);
+  saveResultDraft(); // 新しく生成した・履歴を開いたなど、手直しがなくなったら下書きも消す
 }
 function showPanel(key){
   document.querySelectorAll(".panel").forEach(p=>p.classList.toggle("active",p.dataset.panel===key));
@@ -1188,7 +1287,7 @@ function delStudent(id){
 let editingAvailWeek=0;
 function gridDows(){ return state.openDows.slice().sort((a,b)=>a-b); } // 入力グリッドも開校日設定に従う（日曜始まり）
 let availUndo=[], _painting=false, _paintOn=false;
-function pushAvailUndo(){ availUndo.push(JSON.stringify(availMapFor())); if(availUndo.length>60) availUndo.shift(); updateUndoBtn(); }
+function pushAvailUndo(){ availUndo.push(JSON.stringify(availMapFor())); if(availUndo.length>60) availUndo.shift(); updateUndoBtn(); markAvailEdited(); }
 function undoAvail(){
   if(!availUndo.length){ toast("戻せる操作がありません"); return; }
   const snap=JSON.parse(availUndo.pop());
@@ -1199,6 +1298,11 @@ function undoAvail(){
 }
 function updateUndoBtn(){ const b=document.getElementById("undoBtn"); if(b) b.disabled=!availUndo.length; }
 window.addEventListener("mouseup",()=>{ if(_painting){ _painting=false; save(); refreshAvailTabCounts(); } });
+// アプリで登校（出勤）可能時間を直したことを覚えておく。この人の新しい提出は、取り込む前に確かめる
+function markAvailEdited(){
+  if(editingAvailKind!=="teacher"&&editingAvailKind!=="student") return;
+  (state.availEdited=state.availEdited||{})[(editingAvailKind==="teacher"?"t:":"s:")+editingAvailId]=true;
+}
 function availMapFor(){
   if(editingAvailKind==="teacher"){
     if(state.teacherAvailability[editingAvailId]===undefined) fillTeacherFull(editingAvailId);
@@ -2093,6 +2197,19 @@ function renderViolations(res){
 }
 /* 更新履歴（新しい順。開発日誌スタイル。リリース時にその日のエントリへ追記する） */
 const CHANGELOG=[
+ {d:"2026-12-11",h:"データが消えたり上書きされたりしにくくする（レビューの指摘への対応）",items:[
+  "バックアップの読み込み・サンプルに戻す・シーズンの削除・シーズンの初期化のあとは、共有にも反映するかを聞くようにした。「いいえ」なら共有からログアウトし、このPCだけに残す。",
+  "共有に保存するとき、生徒かユニットの数が半分より減るなら、確かめてから送るようにした。受け口は上書きの前に前の版を残す（直近30版）。",
+  "ほかの講師の保存とぶつかって「自分の版で上書き」を選んだときは、上書きする前の共有の版をファイルにダウンロードするようにした。",
+  "提出回答の取り込みだけの変更がぶつかったときは、共有の版を開いて取り込み直すようにした（ほかの講師の変更を消さない）。",
+  "ログアウト中にこのPCで加えた変更は、次のログインのときに確かめるようにした。",
+  "時間割の手直しを保存していない間は、閉じる・再読み込みの前に確かめるようにした。手直しはこのPCに下書きとして残り、次に開いたときに戻せる。保存していない間は、共有の版で置き換えない。",
+  "同じブラウザの別のタブで保存したときは、戻ってきたタブで読み直すようにした。",
+  "アプリで登校（出勤）可能時間を直した人から新しい提出があったときは、置き換える前に聞くようにした。",
+  "講師の提出は、氏名が同じ講師を先に探すようにした。名字が前に一致する講師が2人以上いるときは取り込まない。",
+  "名前などに入った < > \" ' ` は、保存のときに外すようにした（画面でHTMLとして読まれないように）。",
+  "スマホの長押しで斜線のマス（条件違反あり）に置くときは、確かめるようにした。",
+ ]},
  {d:"2026-12-11",h:"埋まっているマスへも動かせるように",items:[
   "「すでに他のユニットが入ってるコマも移動先の対象になって、移動させたら入っているのは避難枠に押し出される」→ 全体時間割で、同じ講師の別ユニットが入っているマスもオレンジの点線で移動先として表示する。そこへドラッグ（またはクリック）すると、入っていたコマは待機エリアへ移り、動かしたコマが入る。待機エリアのチップから置くときも同じ。",
   "押し出されたコマが📌固定だった場合は、固定を外して待機エリアへ入れる。Ctrl+Z 1回で、移動と押し出しの両方が元に戻る。",
@@ -2110,7 +2227,7 @@ const CHANGELOG=[
   "「他のコマが入っている時間も緑扱いにしてほしい」→ 中にコマがあるマスも移動先にはなっていたが、中のコマが元の色のままで緑に見えにくかった。選んでいる間は、緑のマスの中のコマも緑で塗るようにした。同じユニットがすでに入っている時間と、同じ日にすでに2回入っている日は、これまでどおり緑にしない。",
   "「元のコマクリックしたらキャンセルはやっぱりしなくていい」→ 選んだあとに元のコマをもう一度クリックしても、選んだままにする。取り消しは、緑以外の場所のクリックかEscキー。",
   "「色は分かりにくいな。コマをクリックで選択→参加者全員が参加できるところがはっきりハイライトされ、クリックすると移動（元のコマや枠外をクリックするとキャンセル）→移動先に他のコマや同じ生徒の別の授業があれば押しのけられる」→ 選択と移動を作り直した。コマ（または待機エリアのチップ）を選ぶと、講師と生徒全員が出席できるマスだけが緑で光り、ほかのコマは薄くなる。緑のマスをクリックすると移動し、そこにあった同じ講師のコマと、メンバーが重なる別の授業は待機エリアへ押し出す。かけもちで入っているだけの生徒は、その授業から外す。元のコマ、緑以外の場所、時間割の外のどこをクリックしても取り消し。前の版の色分け（紫の点線など）はやめた。ドラッグでは、これまでどおりグレーの斜線のマス（条件違反あり）にも置ける。",
-  "「押し出しのメッセージが出るだけで、同じ時間の大川の授業との競合が報告されない」→ 押し出しの知らせが、移動先の条件違反（生徒が同じ時間に別の授業に入っている、など）の警告を上書きしていた。両方をまとめて6秒表示するよう直した。チェック結果の一覧には、直す前から載っていた。",
+  "「押し出しのメッセージが出るだけで、同じ時間のほかの講師の授業との競合が報告されない」→ 押し出しの知らせが、移動先の条件違反（生徒が同じ時間に別の授業に入っている、など）の警告を上書きしていた。両方をまとめて6秒表示するよう直した。チェック結果の一覧には、直す前から載っていた。",
  ]},
  {d:"2026-12-09",h:"全体時間割からユニットの回数を変える",items:[
   "「全体時間割のほうでコマを消したり複製したりして、それがユニットの回数に反映される」→ コマを選ぶと待機エリアに「⧉ 複製（回数＋1）」「🗑 このコマを消す（回数−1）」が出る。消すとユニットの回数が1減り、複製すると1増えて待機エリアにコマが1つ入る。Deleteキーでも消せる。Ctrl+Zで戻せる。",
@@ -2768,7 +2885,7 @@ function reassignFlex(occ){
   return assignFlex(occ);
 }
 function afterManualEdit(){
-  lastResult.dirty=true; renderUnsavedBar();
+  lastResult.dirty=true; renderUnsavedBar(); saveResultDraft();
   if(lastResult.manual) lastResult.flexIssues=reassignFlex(lastResult.occ); // 手動で置いたコマにも かけもち を反映
   else lastResult.flexIssues=checkFlexIssues(lastResult.occ);               // 編集後の過不足を点検し直す
   const needMin=state.units.reduce((a,u)=>a+uMin(u),0);
@@ -2932,8 +3049,9 @@ function afterManualEdit(){
     if(!td){ dragPlaceable=null; return; } // 置けない場所で離したら何もしない
     const tgt=isMoveTarget(info,td); dragPlaceable=null;
     if(tgt){ if(moveWithBumps(info.unitId,info.fromKey,td.dataset.cell,info.keep,info.targets.get(td.dataset.cell))) afterManualEdit(); }
-    else if(info.fromKey===null){ if(placeFromTray(info.unitId,td.dataset.cell,true)) afterManualEdit(); }
-    else if(moveSession(info.unitId,info.fromKey,td.dataset.cell,info.keep)) afterManualEdit();
+    else askConfirm("このマスは条件に合わない人がいます（斜線のマス）。それでも置きますか？",()=>{ // 指では、ゆっくりスクロールしたつもりで置くことがあるので確かめる
+      if(info.fromKey===null){ if(placeFromTray(info.unitId,td.dataset.cell,true)) afterManualEdit(); }
+      else if(moveSession(info.unitId,info.fromKey,td.dataset.cell,info.keep)) afterManualEdit(); });
   };
   [wo,tray].forEach(root=>{
     root.addEventListener("touchstart",onTouchStart,{passive:true});
@@ -2987,7 +3105,7 @@ function overwriteHistory(){
   if(!h){ saveHistory(); return; }
   pushUndo(`「${h.label}」を上書き保存`);
   Object.assign(h, historyFields(lastResult), {ts:Date.now()});
-  lastResult.dirty=false; save(); renderHistory(); renderUnsavedBar();
+  lastResult.dirty=false; save(); renderHistory(); renderUnsavedBar(); saveResultDraft();
   toast(`「${h.label}」を上書き保存しました`);
 }
 function saveHistory(){
@@ -3006,6 +3124,7 @@ function saveHistory(){
   };
   state.history.unshift(entry);
   res.fromHistoryId=entry.id; res.dirty=false; // 以降の変更は、この候補への上書きになる
+  saveResultDraft();
   save(); renderHistory(); renderUnsavedBar(); toast(`「${entry.label}」として履歴に保存しました`);
 }
 function renderHistory(){
@@ -3286,4 +3405,5 @@ buildNav(); loadApp(); renderSeasonBar(); renderAll(); showPanel("config");
 document.getElementById("importFile").addEventListener("change",e=>{ if(e.target.files[0]) importBackup(e.target.files[0]); e.target.value=""; });
 initBackupDir();
 syncLoadMeta(); renderSyncBar(); if(SYNC.cred) syncOpen(false);
+offerResultDraft();
 </script>

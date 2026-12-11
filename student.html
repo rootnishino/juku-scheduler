@@ -188,7 +188,9 @@ let subjects = new Set();
 const $ = id => document.getElementById(id);
 const demo = !CONFIG.ENDPOINT;
 const proxyRef = (/^#proxy=(\d+)$/.exec(location.hash) || [])[1] || "";   // 講師が生徒の代わりに入れるとき（講師用ページから開く）
-const draftKey = () => "winter2026_draft_" + (proxyRef ? "proxy" + proxyRef : demo ? "demo_" + (params.get("name") || "") : token);
+let proxyName = "";   // 講師用ページで押した生徒の氏名。下書きのキーと、受け口での照らし合わせに使う
+try{ if(proxyRef) proxyName = sessionStorage.getItem("winter2026_proxy_name_" + proxyRef) || ""; }catch(_){}
+const draftKey = () => "winter2026_draft_" + (proxyRef ? "proxy" + proxyRef + "_" + proxyName : demo ? "demo_" + (params.get("name") || "") : token);
 const credKey = "winter2026_cred";
 const normNo = v => String(v||"").normalize("NFKC").replace(/\s+/g,"");
 
@@ -346,7 +348,7 @@ function syncSubjectsUI(){
 function saveDraft(){
   try{
     localStorage.setItem(draftKey(), JSON.stringify({
-      marks, subjects:[...subjects], memo:$("memo").value, parentOk:$("parentOk").checked
+      marks, subjects:[...subjects], memo:$("memo").value, parentOk:$("parentOk").checked, at: Date.now()
     }));
   }catch(_){}
 }
@@ -363,6 +365,7 @@ function applyData(d){
 function markDirty(){ $("result").textContent = ""; $("result").className = "msg"; }
 
 /* ---------- 読み込み ---------- */
+let serverAt = "";   // 提出済みの日時（受け口の書き方 yyyy-MM-dd HH:mm:ss、日本時間）
 async function post(body){
   const r = await fetch(CONFIG.ENDPOINT, { method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body: JSON.stringify(body) });
   return r.json();
@@ -376,8 +379,14 @@ function showForm(){
   document.querySelectorAll(".only-teacher").forEach(e => e.classList.toggle("hidden", !teacher));
   $("parentBox").classList.toggle("hidden", teacher || !needParent(me.grade));
   $("switchBox").classList.toggle("hidden", demo);
+  // 下書きは、提出済みの内容より新しいときだけ使う（別の端末で直して提出したあと、古い下書きで戻さない）
   const d = loadDraft();
-  if(d){ applyData(d); if(!$("status").textContent) $("status").textContent = "前回の入力の続きです。"; }
+  const subMs = serverAt ? Date.parse(serverAt.replace(" ", "T") + "+09:00") : 0;
+  if(d && (!subMs || (d.at && d.at > subMs + 1000))){
+    const same = JSON.stringify([d.marks||{}, d.subjects||[], d.memo||""]) === JSON.stringify([marks, [...subjects], $("memo").value]);
+    applyData(d);
+    if(!same) $("status").textContent = subMs ? "この端末に残っている、提出していない入力を表示しています。提出すると、こちらの内容になります。" : "前回の入力の続きです。";
+  }
   $("submit").disabled = false;
 }
 function showLogin(msg){
@@ -388,9 +397,9 @@ function showLogin(msg){
 async function login(no, name, auto){
   const btn = $("loginBtn"); btn.disabled = true;
   try{
-    const j = await post(proxyRef ? { action:"get", t:no, name, proxy:proxyRef } : { action:"get", t:no, name });
+    const j = await post(proxyRef ? { action:"get", t:no, name, proxy:proxyRef, ...(proxyName ? { proxyName } : {}) } : { action:"get", t:no, name });
     if(!j.ok){
-      if(proxyRef){ showLogin("代理入力を開けませんでした。講師用の一覧ページで入り直してから、もう一度開いてください。"); $("loginBtn").disabled = true; }
+      if(proxyRef){ showLogin(j.error === "roster_changed" ? "名簿が変わったため、開けませんでした。講師用の一覧ページを開き直してから、もう一度押してください。" : "代理入力を開けませんでした。講師用の一覧ページで入り直してから、もう一度開いてください。"); $("loginBtn").disabled = true; }
       else if(auto){ try{ localStorage.removeItem(credKey); }catch(_){} showLogin(""); }
       else showLogin("番号と氏名が名簿と合いません。入力を見直してください。分からないときは、塾に聞いてください。");
       return;
@@ -398,6 +407,7 @@ async function login(no, name, auto){
     token = no; typedName = name;
     if(!proxyRef){ try{ localStorage.setItem(credKey, JSON.stringify({ no, name })); }catch(_){} }
     me = { name: j.name, grade: j.grade, role: j.role };
+    serverAt = j.data ? (j.submittedAt || "") : "";
     $("status").textContent = "";
     marks = {}; subjects = new Set(); $("memo").value = ""; $("parentOk").checked = false; syncSubjectsUI(); paintAll();
     if(j.data){ applyData(j.data); $("status").textContent = "提出済みです（" + (j.submittedAt || "") + "）。直して、もう一度提出できます。"; }
@@ -423,7 +433,7 @@ async function init(){
   $("switchUser").addEventListener("click", e => {
     if(proxyRef) return;   // 代理入力では、リンク先（講師用の一覧）へそのまま移る
     e.preventDefault();
-    try{ localStorage.removeItem(credKey); localStorage.removeItem("winter2026_view_cred"); }catch(_){}
+    try{ localStorage.removeItem(credKey); localStorage.removeItem("winter2026_view_cred"); sessionStorage.removeItem("winter2026_view_cred"); }catch(_){}
     token = ""; typedName = ""; me = null;
     $("loginNo").value = ""; $("loginName").value = "";
     showLogin("");
@@ -439,7 +449,7 @@ async function init(){
   if(proxyRef){
     // 講師用ページで入った講師の情報を使う。生徒の番号は要らない
     let t = null;
-    try{ t = JSON.parse(localStorage.getItem("winter2026_view_cred") || localStorage.getItem(credKey) || "null"); }catch(_){}
+    try{ t = JSON.parse(sessionStorage.getItem("winter2026_view_cred") || localStorage.getItem("winter2026_view_cred") || "null"); }catch(_){}
     $("banner").classList.remove("hidden");
     $("banner").textContent = "講師の代理入力です。提出すると、その生徒の回答として保存されます（履歴に入力した講師の名前が残ります）。";
     $("switchUser").textContent = "講師用の一覧に戻る";
@@ -470,7 +480,7 @@ $("submit").addEventListener("click", async () => {
      !confirm((teacher ? "×・△・？が1つもありません。すべての日程に授業に入れる、という内容で提出しますか？" : "×・△・？が1つもありません。すべての日程に出席できる、という内容で提出しますか？"))) return;
 
   const payload = {
-    action: "save", t: token, name: typedName || me.name, ...(proxyRef ? { proxy: proxyRef } : {}), subjects: me.role === "teacher" ? [] : [...subjects], marks,
+    action: "save", t: token, name: typedName || me.name, ...(proxyRef ? { proxy: proxyRef, ...(proxyName ? { proxyName } : {}) } : {}), subjects: me.role === "teacher" ? [] : [...subjects], marks,
     memo: $("memo").value.trim(), parentOk: $("parentOk").checked,
     clientTime: new Date().toISOString()
   };
@@ -484,6 +494,7 @@ $("submit").addEventListener("click", async () => {
       const j = await post(payload);
       if(!j.ok){ const err = new Error(j.error || "failed"); err.code = j.error; throw err; }
       say("提出しました（" + j.submittedAt + "）。" + "このページから何度でも直せます。", "ok");
+      serverAt = j.submittedAt || serverAt;
     }
     saveDraft();
   }catch(err){
@@ -492,6 +503,7 @@ $("submit").addEventListener("click", async () => {
       need_parent: "保護者の確認にチェックを入れてください。",
       memo_too_long: "補足が長すぎます（500字まで）。",
       not_found: "番号と氏名が名簿と合いません。「戻る」から入れ直してください。",
+      roster_changed: "名簿が変わったため、保存しませんでした。講師用の一覧ページを開き直してから、入れ直してください。",
     }[err && err.code];
     say(m || "送信できませんでした。入力は残っています。電波を確かめて、もう一度押してください。", "err");
   }finally{
