@@ -127,10 +127,11 @@
   td.drop-ok{outline:2px solid #1e9e55;outline-offset:-2px;background:#dff5e7}
   td.drop-na{background:repeating-linear-gradient(45deg,#eef0f3,#eef0f3 6px,#e4e7ec 6px,#e4e7ec 12px)}
   td.drop-na [data-sess]{opacity:.4}
-  td.drop-bump{outline:2px dashed #8a4fd6;outline-offset:-3px;background:#f1eef6}
-  td.drop-bump.bump-ok{background:#dff5e7}
-  td.drop-bump [data-sess]{opacity:.55}
-  .drop-legend{display:inline-block;width:14px;height:10px;vertical-align:middle;margin:0 2px 0 6px;border-radius:2px}
+  /* コマを選んだときの移動先：講師と生徒全員が出席できるマスだけを強く光らせ、ほかは薄くする */
+  #weeksOut.mv-active td[data-cell]:not(.mv-target) [data-sess]:not(.dragging){opacity:.3}
+  #weeksOut.mv-active td[data-cell]:not(.mv-target):not(.drop-na){background:#f6f7f9}
+  td.mv-target{background:#b9efcc !important;outline:3px solid #12924a;outline-offset:-3px;cursor:pointer}
+  td.mv-target:hover{background:#8fe3ae !important}
   .avail-grid th.dow{cursor:pointer}
   .muted{color:var(--muted)}
   .pill{font-size:11px;padding:1px 7px;border-radius:20px;background:var(--chip)}
@@ -312,7 +313,7 @@
         <button class="btn small" id="vw-person" onclick="setResultView('person')">個人時間割</button>
         <select id="personSel" style="width:auto;display:none" onchange="renderResultOutput()"></select>
       </div>
-      <p class="hint" style="margin:8px 0 0">コマを<b>クリック</b>＝同じユニット（青枠）・メンバーが重なるコマ（オレンジ枠）をハイライト／コマを<b>ドラッグ</b>＝移動。移動先の色：<span class="drop-legend" style="background:#dff5e7;outline:2px solid #1e9e55;outline-offset:-2px"></span>講師と生徒全員が出席できる空きマス<span class="drop-legend" style="background:#dff5e7;outline:2px dashed #8a4fd6;outline-offset:-2px"></span>全員出席できる（入っているコマは待機エリアへ押し出し）<span class="drop-legend" style="background:#f1eef6;outline:2px dashed #8a4fd6;outline-offset:-2px"></span>押し出せば置けるが条件違反あり<span class="drop-legend" style="background:repeating-linear-gradient(45deg,#eef0f3,#eef0f3 3px,#e4e7ec 3px,#e4e7ec 6px)"></span>置けるが条件違反あり（全体時間割ビューで有効）。待機エリアのチップを選んだときも同じようにハイライトされます。<b>Ctrl+Z（Macは⌘Z）</b>で直前の操作を取り消せます。</p>
+      <p class="hint" style="margin:8px 0 0">コマを<b>クリック</b>すると、講師と生徒全員が出席できるマスが<b style="color:#12924a">緑</b>で光ります。緑のマスをクリックすると移動します。移動先に同じ講師のコマや、同じ生徒の別の授業があれば、そのコマは待機エリアへ押し出されます。元のコマや緑以外の場所をクリックすると取り消し。待機エリアのチップを選んだときも同じです。コマを<b>ドラッグ</b>した場合は、グレーの斜線のマス（条件違反あり）にも置けます。<b>Ctrl+Z（Macは⌘Z）</b>で直前の操作を取り消せます。</p>
     </div>
     <div id="stageTray" style="display:none"></div>
     <div id="weeksOut"></div>
@@ -2044,6 +2045,7 @@ const CHANGELOG=[
   "「すでに他のユニットが入ってるコマも移動先の対象になって、移動させたら入っているのは避難枠に押し出される」→ 全体時間割で、同じ講師の別ユニットが入っているマスもオレンジの点線で移動先として表示する。そこへドラッグ（またはクリック）すると、入っていたコマは待機エリアへ移り、動かしたコマが入る。待機エリアのチップから置くときも同じ。",
   "押し出されたコマが📌固定だった場合は、固定を外して待機エリアへ入れる。Ctrl+Z 1回で、移動と押し出しの両方が元に戻る。",
   "「ドラッグ先は講師と生徒全員が出席できるところがわかりやすくなってほしい」→ 移動先の色を分けた。講師と生徒全員が出席できる空きマスは緑の実線と緑の背景。押し出し先は紫の点線にし、押し出したあと全員が出席できるマスは背景も緑にする。条件違反があるマスは、空きマスならグレーの斜線、押し出し先なら紫の点線のみ。説明文に色の見本を付けた。押し出し先の枠は、メンバーが重なるコマのハイライト（オレンジ枠）と見分けられるよう、オレンジから紫に変えた。",
+  "「色は分かりにくいな。コマをクリックで選択→参加者全員が参加できるところがはっきりハイライトされ、クリックすると移動（元のコマや枠外をクリックするとキャンセル）→移動先に他のコマや同じ生徒の別の授業があれば押しのけられる」→ 選択と移動を作り直した。コマ（または待機エリアのチップ）を選ぶと、講師と生徒全員が出席できるマスだけが緑で光り、ほかのコマは薄くなる。緑のマスをクリックすると移動し、そこにあった同じ講師のコマと、メンバーが重なる別の授業は待機エリアへ押し出す。かけもちで入っているだけの生徒は、その授業から外す。元のコマ、緑以外の場所、時間割の外のどこをクリックしても取り消し。前の版の色分け（紫の点線など）はやめた。ドラッグでは、これまでどおりグレーの斜線のマス（条件違反あり）にも置ける。",
   "「押し出しのメッセージが出るだけで、同じ時間の大川の授業との競合が報告されない」→ 押し出しの知らせが、移動先の条件違反（生徒が同じ時間に別の授業に入っている、など）の警告を上書きしていた。両方をまとめて6秒表示するよう直した。チェック結果の一覧には、直す前から載っていた。",
  ]},
  {d:"2026-12-09",h:"全体時間割からユニットの回数を変える",items:[
@@ -2386,13 +2388,14 @@ function beginDrag(el){
   Object.assign(occ.sessions[occ.sessions.length-1], keep.pinned?{pinned:true}:{}, keep.extra.length?{extra:keep.extra}:{});
   dragValid.add(fromKey); // 元の位置は常にOK（＝キャンセル）
   dragPlaceable=computePlaceable(unitId,fromKey);
-  dragInfo={unitId,fromKey,keep,teacherId:u.teacherId,bump:computeBumpable(unitId,fromKey)};
-  paintTargets(dragValid,u.teacherId,dragPlaceable,dragInfo.bump);
+  dragInfo={unitId,fromKey,keep,teacherId:u.teacherId,targets:computeTargets(unitId,fromKey)};
+  paintTargets(dragInfo.targets,u.teacherId,dragPlaceable);
   el.classList.add("dragging");
   return true;
 }
 function endDragPaint(){
-  document.querySelectorAll('#weeksOut .drop-ok,#weeksOut .drop-na,#weeksOut .drop-bump').forEach(td=>td.classList.remove("drop-ok","drop-na","drop-bump","bump-ok"));
+  document.querySelectorAll('#weeksOut .drop-ok,#weeksOut .drop-na,#weeksOut .mv-target').forEach(td=>td.classList.remove("drop-ok","drop-na","mv-target"));
+  const wo=document.getElementById("weeksOut"); if(wo) wo.classList.remove("mv-active");
   document.querySelectorAll('#weeksOut .dragging').forEach(el=>el.classList.remove("dragging"));
 }
 // 実際の移動（かけもち生徒は移動先で不成立なら外して警告）
@@ -2564,47 +2567,54 @@ function evacuateSession(unitId,fromKey,noUndo){
   return true;
 }
 
-/* ---------- 押し出し: 同じ講師の別ユニットが入っているマスへ動かすと、入っていたコマを待機エリアへ出す ---------- */
-function occupantIdx(key,teacherId,exceptUnitId){
-  return lastResult.occ.sessions.findIndex(s=>{ if(s.unitId===exceptUnitId) return false;
-    if((s.slot.w+"_"+s.slot.d+"_"+s.slot.k)!==key) return false;
-    const u2=state.units.find(x=>x.id===s.unitId); return !!u2&&u2.teacherId===teacherId; });
+/* ---------- 移動先の候補と押し出し ----------
+   候補＝講師と生徒全員がその時間に出席でき（登校・出勤可能、遅い時間NGの禁止コマでない）、同じ日の回数の上限も守れるマス。
+   そのマスに同じ講師のコマや、メンバーが重なる別の授業があれば、移動するときに待機エリアへ押し出す。
+   かけもちで入っているだけの生徒は、その授業から外す（チェック結果に不足として出る）。 */
+function computeTargets(unitId,excludeKey){
+  const occ=lastResult.occ; const u=state.units.find(x=>x.id===unitId); const map=new Map(); if(!u) return map;
+  const keyOf=s=>s.slot.w+"_"+s.slot.d+"_"+s.slot.k;
+  let exDay=null; if(excludeKey){ const [fw,fd,fk]=excludeKey.split("_").map(Number); exDay=slotOf(fw,fd,fk).dayId; }
+  const byKey={}; occ.sessions.forEach(s=>{ (byKey[keyOf(s)]=byKey[keyOf(s)]||[]).push(s); });
+  for(const sl of buildTimeline()){ const key=sl.w+"_"+sl.d+"_"+sl.k;
+    if(key===excludeKey) continue;
+    if(!u.members.every(m=>studentCanAttend(m,key))) continue;
+    if(!teacherAvailable(u.teacherId,key)) continue;
+    if(sl.koma.forbidMS && unitHasLateNG(u)) continue;
+    if(sameDayCount(occ,u.id,sl.dayId)-(exDay!==null&&exDay===sl.dayId?1:0)>=SAMEDAY_MAX) continue;
+    const here=byKey[key]||[];
+    if(here.some(s=>s.unitId===u.id)) continue;
+    const bump=[], dropExtra=[];
+    here.forEach(s=>{ const u2=state.units.find(x=>x.id===s.unitId); if(!u2) return;
+      if(u2.teacherId===u.teacherId || u2.members.some(m=>u.members.includes(m))) bump.push(s.unitId);
+      else (s.extra||[]).filter(m=>u.members.includes(m)).forEach(m=>dropExtra.push({unitId:s.unitId,sid:m})); });
+    if(here.length-bump.length+1>maxConcurrent()) continue; // 押し出しても教室数を超えるマスは候補にしない
+    map.set(key,{bump,dropExtra});
+  }
+  return map;
 }
-// 押し出せば置けるマスの集合（机が同じ講師の別ユニットで埋まっているマスだけ。同じ日の回数の上限は守る）
-// set.ok には、押し出したあと講師と生徒全員が出席でき、ほかの条件も満たすマスを入れる
-function computeBumpable(unitId,excludeKey){
-  const occ=lastResult.occ; const u=state.units.find(x=>x.id===unitId); const set=new Set(); set.ok=new Set(); if(!u) return set;
-  const take=(idx)=>{ const s=occ.sessions[idx]; const k={unitId:s.unitId,w:s.slot.w,d:s.slot.d,k:s.slot.k,pinned:!!s.pinned,extra:(s.extra||[]).slice()}; removePlace(idx,occ); return k; };
-  const put=(k)=>{ const uu=state.units.find(x=>x.id===k.unitId); applyPlace(uu,slotOf(k.w,k.d,k.k),occ);
-    const ns=occ.sessions[occ.sessions.length-1]; if(k.pinned) ns.pinned=true; if(k.extra.length) ns.extra=k.extra; };
-  let mv=null; if(excludeKey){ const i=findSessIdx(unitId,excludeKey); if(i>=0) mv=take(i); } // 動かすコマは元の位置から外して数える
-  try{
-    for(const sl of buildTimeline()){ const key=sl.w+"_"+sl.d+"_"+sl.k;
-      if(key===excludeKey||deskFree(occ,key,u.teacherId)) continue;
-      const oi=occupantIdx(key,u.teacherId,u.id); if(oi<0) continue;
-      if(sameDayCount(occ,u.id,sl.dayId)>=SAMEDAY_MAX) continue;
-      set.add(key);
-      const kept=take(oi); if(canPlace(u,sl,occ)) set.ok.add(key); put(kept);
-    }
-  } finally { if(mv) put(mv); }
-  return set;
-}
-// 入っていたコマを待機エリアへ出してから、動かすコマ（fromKey=null なら待機エリアから）を置く。Ctrl+Z 1回で両方戻る
-function bumpAndPlace(unitId,fromKey,toKey,keep){
-  const u=state.units.find(x=>x.id===unitId); if(!u) return false;
-  const oi=occupantIdx(toKey,u.teacherId,u.id); if(oi<0) return false;
-  const ou=state.units.find(x=>x.id===lastResult.occ.sessions[oi].unitId);
-  pushUndo(`「${u.subject}」を移動し「${ou.subject}」を待機エリアへ押し出し`);
+function isMoveTarget(info,td){ return !!(info&&info.targets&&info.targets.has(td.dataset.cell)&&(!td.dataset.tid||td.dataset.tid===info.teacherId)); }
+// 押し出してから移動する（fromKey=null なら待機エリアから置く）。Ctrl+Z 1回で全部戻る
+function moveWithBumps(unitId,fromKey,toKey,keep,plan){
+  const u=state.units.find(x=>x.id===unitId); if(!u||!plan) return false;
+  pushUndo(`「${u.subject}」を移動`);
   const mine=undoStack[undoStack.length-1];
-  evacuateSession(ou.id,toKey,true);
+  const bumped=[];
+  plan.bump.forEach(uid=>{ const u2=state.units.find(x=>x.id===uid); if(evacuateSession(uid,toKey,true)) bumped.push(u2?u2.subject:uid); });
+  const unflexed=[];
+  plan.dropExtra.forEach(x=>{ const i=findSessIdx(x.unitId,toKey); if(i<0) return; const s2=lastResult.occ.sessions[i];
+    s2.extra=(s2.extra||[]).filter(m=>m!==x.sid); if(!s2.extra.length) delete s2.extra;
+    const st=studentById(x.sid); unflexed.push(st?st.name:x.sid); });
   const seq=_toastSeq;
   const ok= fromKey===null ? placeFromTray(unitId,toKey,true) : moveSession(unitId,fromKey,toKey,keep||{pinned:false,extra:[]});
   const i=undoStack.indexOf(mine); if(i>=0) undoStack.length=i+1; // 移動側が積んだ取り消しは捨て、押し出し前の1つにまとめる
   if(!ok){ undoLast(); return false; }
-  // 移動側が出した警告（生徒の重複・登校不可など）を消さないよう、押し出しの知らせとまとめて出す
+  const parts=[];
+  if(bumped.length) parts.push(`待機エリアへ押し出し：${bumped.join("・")}`);
+  if(unflexed.length) parts.push(`かけもちから外した生徒：${unflexed.join("・")}`);
   const prev=_toastSeq!==seq?document.getElementById("toast").textContent:"";
-  if(prev) toast(`「${ou.subject}」を待機エリアへ押し出しました。${prev}`,6000);
-  else toast(`「${ou.subject}」を待機エリアへ押し出しました`);
+  if(prev) parts.push(prev);
+  toast(`「${u.subject}」を移動しました`+(parts.length?`。${parts.join(" ／ ")}`:""), parts.length?6000:2200);
   return true;
 }
 
@@ -2676,14 +2686,14 @@ function computePlaceable(unitId, excludeKey){
     if(key===excludeKey || (deskFree(occ,key,u.teacherId) && slotHasRoom(occ,key) && sameDayCount(occ,u.id,sl.dayId)<SAMEDAY_MAX)) set.add(key); }
   return set;
 }
-// valid=理想(条件クリア)は青点線、placeable(手動:机空きだが条件違反)はグレーでも配置可
-function paintTargets(valid,teacherId,placeable,bump){
-  document.querySelectorAll('#weeksOut td[data-cell]').forEach(td=>{
+// targets（全員出席できるマス）を緑で強く光らせる。placeable を渡したとき（ドラッグ）は、条件違反でも置けるマスをグレーの斜線で示す
+function paintTargets(targets,teacherId,placeable){
+  const wo=document.getElementById("weeksOut"); wo.classList.add("mv-active");
+  wo.querySelectorAll('td[data-cell]').forEach(td=>{
     const key=td.dataset.cell; const teacherOk=!td.dataset.tid||td.dataset.tid===teacherId;
     if(!teacherOk) return;
-    if(bump&&td.dataset.tid&&bump.has(key)){ td.classList.add("drop-bump"); if(bump.ok&&bump.ok.has(key)) td.classList.add("bump-ok"); return; }
-    if(valid.has(key)) td.classList.add("drop-ok");
-    else if(!placeable||placeable.has(key)) td.classList.add("drop-na");
+    if(targets.has(key)) td.classList.add("mv-target");
+    else if(placeable&&placeable.has(key)) td.classList.add("drop-na");
   });
 }
 function clearSel(){
@@ -2697,32 +2707,19 @@ function selectSess(sessKey){
   const idx=findSessIdx(unitId,fromKey); if(idx<0) return;
   const s=lastResult.occ.sessions[idx];
   selInfo={type:"sess",sessKey,unitId,fromKey,keep:{pinned:!!s.pinned,extra:(s.extra||[]).slice()},
-    valid:computeValid(unitId,fromKey),
-    placeable:computePlaceable(unitId,fromKey),
-    bump:computeBumpable(unitId,fromKey),
+    targets:computeTargets(unitId,fromKey),
     teacherId:state.units.find(x=>x.id===unitId).teacherId};
-  toggleHighlight(sessKey); hlSess=sessKey;
-  paintTargets(selInfo.valid, selInfo.teacherId, selInfo.placeable, selInfo.bump);
+  paintTargets(selInfo.targets, selInfo.teacherId);
   document.getElementById("stageTray").classList.add("armed"); // クリックで退避可能の合図
   const el=document.querySelector(`[data-sess="${CSS.escape(sessKey)}"]`); if(el) el.classList.add("dragging");
 }
 function selectTray(unitId){
   clearSel();
-  selInfo={type:"tray",unitId,valid:computeValid(unitId,null),
-    placeable:computePlaceable(unitId,null),
-    bump:computeBumpable(unitId,null),
+  selInfo={type:"tray",unitId,
+    targets:computeTargets(unitId,null),
     teacherId:state.units.find(x=>x.id===unitId).teacherId};
-  paintTargets(selInfo.valid, selInfo.teacherId, selInfo.placeable, selInfo.bump);
-  highlightUnit(unitId); // 同じユニット(青)・メンバーが重なるコマ(オレンジ)を表示
+  paintTargets(selInfo.targets, selInfo.teacherId);
   renderTray(); // selクラス反映
-}
-// 選択中のユニットが、この行き先セルに置けるか（手動なら机空きでOK＝グレーも可）
-function isBumpTarget(info,td){ return !!(info&&info.bump&&td.dataset.tid===info.teacherId&&info.bump.has(td.dataset.cell)); }
-function selDroppable(sel,td){
-  const ck=td.dataset.cell; const teacherOk=!td.dataset.tid||td.dataset.tid===sel.teacherId;
-  if(!teacherOk) return false;
-  if(isBumpTarget(sel,td)) return true;
-  return sel.valid.has(ck) || (sel.placeable && sel.placeable.has(ck));
 }
 
 // かけもち受講を今の配置に合わせて割り当て直す（手動配置モード用）
@@ -2749,22 +2746,26 @@ function afterManualEdit(){
   wo.addEventListener("click",e=>{
     const el=e.target.closest("[data-sess]");
     const td=e.target.closest("td[data-cell]");
+    // 選択中に緑のマス（中のコマの上でも）をクリック → 移動
+    if(selInfo&&td&&isMoveTarget(selInfo,td)){
+      const info=selInfo; const plan=info.targets.get(td.dataset.cell); clearSel();
+      if(moveWithBumps(info.unitId,info.type==="sess"?info.fromKey:null,td.dataset.cell,info.keep,plan)) afterManualEdit();
+      return;
+    }
     if(el){
       const key=el.dataset.sess;
-      if(selInfo&&selInfo.type==="sess"&&selInfo.sessKey===key){ clearSel(); return; } // 同じコマ再クリック=解除
-      selectSess(key); return;
-    }
-    if(td&&selInfo){
-      const ck=td.dataset.cell;
-      const ok=selDroppable(selInfo,td);
-      const info=selInfo; clearSel();
-      if(!ok){ return; }
-      if(isBumpTarget(info,td)){ if(bumpAndPlace(info.unitId,info.type==="sess"?info.fromKey:null,ck,info.keep)) afterManualEdit(); }
-      else if(info.type==="sess"){ if(moveSession(info.unitId,info.fromKey,ck,info.keep)) afterManualEdit(); }
-      else{ if(placeFromTray(info.unitId,ck,true)) afterManualEdit(); }
+      if(selInfo) clearSel(); // 選択中に元のコマや緑以外のコマをクリック → 取り消し
+      else selectSess(key);
       return;
     }
     clearSel();
+  });
+  // 時間割と待機エリアの外をクリックしても取り消し
+  document.addEventListener("click",e=>{
+    if(!selInfo) return;
+    if(wo.contains(e.target)||tray.contains(e.target)) return;
+    if(e.target.closest&&e.target.closest(".modal")) return;
+    clearSel(); renderTray();
   });
   tray.addEventListener("mouseover",e=>{ const chip=e.target.closest("[data-tray-unit]");
     if(chip) showChipTip(chip,chip.dataset.trayUnit); });
@@ -2807,11 +2808,11 @@ function afterManualEdit(){
     e.dataTransfer.setData("text/plain","tray:"+uid); e.dataTransfer.effectAllowed="move";
     dragValid=computeValid(uid,null);
     dragPlaceable=computePlaceable(uid,null);
-    dragInfo={unitId:uid,fromKey:null,keep:{pinned:false,extra:[]},teacherId:state.units.find(x=>x.id===uid).teacherId,bump:computeBumpable(uid,null)};
-    paintTargets(dragValid,dragInfo.teacherId,dragPlaceable,dragInfo.bump);
+    dragInfo={unitId:uid,fromKey:null,keep:{pinned:false,extra:[]},teacherId:state.units.find(x=>x.id===uid).teacherId,targets:computeTargets(uid,null)};
+    paintTargets(dragInfo.targets,dragInfo.teacherId,dragPlaceable);
   });
   const dropAllowed=(td)=>{ const ck=td.dataset.cell; const teacherOk=!td.dataset.tid||td.dataset.tid===dragInfo.teacherId;
-    return teacherOk && (dragValid.has(ck) || (dragPlaceable&&dragPlaceable.has(ck)) || isBumpTarget(dragInfo,td)); };
+    return teacherOk && (dragValid.has(ck) || (dragPlaceable&&dragPlaceable.has(ck)) || isMoveTarget(dragInfo,td)); };
   wo.addEventListener("dragover",e=>{
     if(!dragInfo) return;
     const td=e.target.closest("td[data-cell]"); if(!td) return;
@@ -2820,10 +2821,10 @@ function afterManualEdit(){
   wo.addEventListener("drop",e=>{
     if(!dragInfo) return; e.preventDefault();
     const td=e.target.closest("td[data-cell]"); if(!td) return;
-    const info=dragInfo; const ok=dropAllowed(td); const bump=isBumpTarget(info,td);
+    const info=dragInfo; const ok=dropAllowed(td); const tgt=isMoveTarget(info,td);
     endDragPaint(); dragInfo=null; dragPlaceable=null;
     if(!ok){ toast("そこには置けません"); return; }
-    if(bump){ if(bumpAndPlace(info.unitId,info.fromKey,td.dataset.cell,info.keep)) afterManualEdit(); }
+    if(tgt){ if(moveWithBumps(info.unitId,info.fromKey,td.dataset.cell,info.keep,info.targets.get(td.dataset.cell))) afterManualEdit(); }
     else if(info.fromKey===null){ if(placeFromTray(info.unitId,td.dataset.cell,true)) afterManualEdit(); }
     else if(moveSession(info.unitId,info.fromKey,td.dataset.cell,info.keep)) afterManualEdit();
   });
