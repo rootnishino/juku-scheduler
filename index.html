@@ -919,9 +919,10 @@ document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==
 window.addEventListener("error",e=>{ try{ toast("エラー: "+(e.message||e.error)); }catch(_){} });
 window.addEventListener("unhandledrejection",e=>{ try{ const m=e.reason&&e.reason.message||e.reason; if(m&&!String(m).includes("abort")) toast("エラー: "+m); }catch(_){} });
 let _toastTimer=null;
-function toast(msg){
-  const t=document.getElementById("toast"); t.textContent=msg; t.style.opacity="1";
-  clearTimeout(_toastTimer); _toastTimer=setTimeout(()=>t.style.opacity="0",2200);
+let _toastSeq=0;
+function toast(msg,ms){
+  const t=document.getElementById("toast"); t.textContent=msg; t.style.opacity="1"; _toastSeq++;
+  clearTimeout(_toastTimer); _toastTimer=setTimeout(()=>t.style.opacity="0",ms||2200);
 }
 let _confirmCb=null;
 function askConfirm(msg,onYes){
@@ -2040,6 +2041,7 @@ const CHANGELOG=[
  {d:"2026-12-11",h:"埋まっているマスへも動かせるように",items:[
   "「すでに他のユニットが入ってるコマも移動先の対象になって、移動させたら入っているのは避難枠に押し出される」→ 全体時間割で、同じ講師の別ユニットが入っているマスもオレンジの点線で移動先として表示する。そこへドラッグ（またはクリック）すると、入っていたコマは待機エリアへ移り、動かしたコマが入る。待機エリアのチップから置くときも同じ。",
   "押し出されたコマが📌固定だった場合は、固定を外して待機エリアへ入れる。Ctrl+Z 1回で、移動と押し出しの両方が元に戻る。",
+  "「押し出しのメッセージが出るだけで、同じ時間の大川の授業との競合が報告されない」→ 押し出しの知らせが、移動先の条件違反（生徒が同じ時間に別の授業に入っている、など）の警告を上書きしていた。両方をまとめて6秒表示するよう直した。チェック結果の一覧には、直す前から載っていた。",
  ]},
  {d:"2026-12-09",h:"全体時間割からユニットの回数を変える",items:[
   "「全体時間割のほうでコマを消したり複製したりして、それがユニットの回数に反映される」→ コマを選ぶと待機エリアに「⧉ 複製（回数＋1）」「🗑 このコマを消す（回数−1）」が出る。消すとユニットの回数が1減り、複製すると1増えて待機エリアにコマが1つ入る。Deleteキーでも消せる。Ctrl+Zで戻せる。",
@@ -2585,10 +2587,14 @@ function bumpAndPlace(unitId,fromKey,toKey,keep){
   pushUndo(`「${u.subject}」を移動し「${ou.subject}」を待機エリアへ押し出し`);
   const mine=undoStack[undoStack.length-1];
   evacuateSession(ou.id,toKey,true);
+  const seq=_toastSeq;
   const ok= fromKey===null ? placeFromTray(unitId,toKey,true) : moveSession(unitId,fromKey,toKey,keep||{pinned:false,extra:[]});
   const i=undoStack.indexOf(mine); if(i>=0) undoStack.length=i+1; // 移動側が積んだ取り消しは捨て、押し出し前の1つにまとめる
   if(!ok){ undoLast(); return false; }
-  toast(`「${ou.subject}」を待機エリアへ押し出しました`);
+  // 移動側が出した警告（生徒の重複・登校不可など）を消さないよう、押し出しの知らせとまとめて出す
+  const prev=_toastSeq!==seq?document.getElementById("toast").textContent:"";
+  if(prev) toast(`「${ou.subject}」を待機エリアへ押し出しました。${prev}`,6000);
+  else toast(`「${ou.subject}」を待機エリアへ押し出しました`);
   return true;
 }
 
