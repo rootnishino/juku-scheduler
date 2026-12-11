@@ -321,6 +321,7 @@
         <button class="btn primary" onclick="run()">▶ 全部おまかせ生成</button>
         <button class="btn" onclick="startManual()">✋ 手動配置を始める（空から）</button>
         <button class="btn primary" id="fillRestBtn" style="display:none" onclick="fillRest()">▶ 残りを自動配置</button>
+        <button class="btn primary" id="fillShortBtn" style="display:none" onclick="fillShortage()" title="今の配置は動かさず、足りないコマだけを空いている時間に置きます">▶ 足りない分だけ自動配置</button>
         <button class="btn" onclick="saveHistory()">★ この結果を履歴に保存</button>
         <button class="btn" onclick="exportCsv()">CSVで書き出し（Excelで開けます）</button>
         <span class="muted" id="runNote"></span>
@@ -395,6 +396,23 @@
     <div id="memberList" style="max-height:52vh;overflow:auto"></div>
     <div class="toolbar" style="margin-top:12px;justify-content:flex-end">
       <button class="btn primary" onclick="closeMembers()">決定</button>
+    </div>
+  </div>
+</div>
+
+<!-- ユニット追加モーダル -->
+<div class="modal-bg" id="newUnitModal">
+  <div class="modal" style="max-width:420px">
+    <h3>ユニットを追加</h3>
+    <table>
+      <tr><td style="width:1%;white-space:nowrap">科目</td><td><input type="text" id="nuSubject" placeholder="例：数J2①" style="width:160px" onkeydown="if(event.key==='Enter')submitNewUnit()"></td></tr>
+      <tr><td style="white-space:nowrap">担当講師</td><td><select id="nuTeacher"></select></td></tr>
+      <tr id="nuKomaRow"><td style="white-space:nowrap">回数</td><td><input type="number" id="nuKoma" min="1" style="width:58px"> 回</td></tr>
+    </table>
+    <p class="hint" style="margin:8px 0 0">次の画面でメンバーを選びます。</p>
+    <div class="toolbar" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn" onclick="document.getElementById('newUnitModal').classList.remove('open')">やめる</button>
+      <button class="btn primary" onclick="submitNewUnit()">メンバー選択へ</button>
     </div>
   </div>
 </div>
@@ -1098,6 +1116,7 @@ function renderUnsavedBar(){
   saveResultDraft(); // 新しく生成した・履歴を開いたなど、手直しがなくなったら下書きも消す
 }
 function showPanel(key){
+  if(key==="result" && lastResult && !lastResult.manual && reconcileUnplaced()) refreshResultView();
   document.querySelectorAll(".panel").forEach(p=>p.classList.toggle("active",p.dataset.panel===key));
   document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("active",b.dataset.key===key));
 }
@@ -1474,7 +1493,8 @@ function renderUnits(){
     gtr.querySelector("input.gsel").onchange=e=>toggleGroupSel(tid,e.target.checked);
     t.appendChild(gtr);
     g.units.forEach(u=>{
-      const tr=document.createElement("tr");
+      const tr=document.createElement("tr"); tr.dataset.uid=u.id;
+      if(u.id===justAddedUnitId) tr.style.outline="3px solid #ffe14d";
       const memNames=u.members.map(m=>{const s=studentById(m);return s?`<span class="tag">${s.name}</span>`:"";}).join("");
       const pinCnt=Object.keys(u.pins||{}).length;
       tr.innerHTML=`<td style="text-align:center"><input type="checkbox" class="usel" ${unitSel.has(u.id)?"checked":""}></td>
@@ -1520,11 +1540,37 @@ function toggleRange(id){ const u=state.units.find(x=>x.id===id); if(!u) return;
 function bulkSetKoma(){ const v=Math.max(1,+document.getElementById("bulkKoma").value||1);
   askConfirm(`全 ${state.units.length} ユニットの回数を ${v} 回（固定）に変更します。よろしいですか？（個別の幅設定は上書きされます）`,()=>{
     state.units.forEach(u=>{ u.komaMin=v; u.komaMax=v; }); save(); renderUnits(); toast(`全ユニットを ${v}回 に変更しました`); }); }
+// 追加は先に科目・講師・回数を入れてもらい、そのままメンバー選択へ進む
+let nuLastTeacher=null, justAddedUnitId=null;
 function addUnit(){
   if(state.teachers.length===0){ toast("先に講師を登録してください"); showPanel("teachers"); return; }
-  const d=DEF(); const mn=Math.max(1,d.unitKomaMin||8), mx=Math.max(mn,d.unitKomaMax||mn);
-  state.units.push({id:uid("u"),subject:"新科目",teacherId:state.teachers[0].id,members:[],komaMin:mn,komaMax:mx,pins:{}});
+  const d=DEF(); const mn=Math.max(1,d.unitKomaMin||8);
+  const tid=state.teachers.some(t=>t.id===nuLastTeacher)?nuLastTeacher:state.teachers[0].id;
+  document.getElementById("nuSubject").value="";
+  document.getElementById("nuTeacher").innerHTML=state.teachers.map(tc=>`<option value="${tc.id}" ${tc.id===tid?"selected":""}>${tc.name}</option>`).join("");
+  document.getElementById("nuKoma").value=mn;
+  document.getElementById("nuKomaRow").style.display=isWeekly()?"none":"";
+  document.getElementById("newUnitModal").classList.add("open");
+  setTimeout(()=>document.getElementById("nuSubject").focus(),0);
+}
+function submitNewUnit(){
+  const subject=document.getElementById("nuSubject").value.replace(/[<>"'`]/g,"").trim();
+  if(!subject){ toast("科目を入れてください"); document.getElementById("nuSubject").focus(); return; }
+  const d=DEF(); const dmn=Math.max(1,d.unitKomaMin||8), dmx=Math.max(dmn,d.unitKomaMax||dmn);
+  const teacherId=document.getElementById("nuTeacher").value; nuLastTeacher=teacherId;
+  let mn=dmn, mx=dmx;
+  if(!isWeekly()){ mn=Math.max(1,+document.getElementById("nuKoma").value||dmn); mx=mn; }
+  const u={id:uid("u"),subject,teacherId,members:[],komaMin:mn,komaMax:mx,pins:{}};
+  state.units.push(u); justAddedUnitId=u.id;
+  document.getElementById("newUnitModal").classList.remove("open");
   save(); renderUnits(); renderTeachers();
+  if(state.students.length) editMembers(u.id); else showJustAdded();
+}
+// 追加したユニットの行を黄色の枠で示し、見える位置までスクロールする
+function showJustAdded(){
+  if(!justAddedUnitId) return;
+  const row=document.querySelector(`#unitTable tr[data-uid="${justAddedUnitId}"]`);
+  if(row) row.scrollIntoView({block:"center",behavior:"smooth"});
 }
 function delUnit(id){
   pushUndo("ユニットの削除");
@@ -1569,7 +1615,8 @@ function updateMemberCount(){
   const u=state.units.find(x=>x.id===editingUnitId);
   document.getElementById("memberCount").textContent=`現在 ${u.members.length} 人`;
 }
-function closeMembers(){ document.getElementById("memberModal").classList.remove("open"); renderUnits(); renderStudents(); }
+function closeMembers(){ document.getElementById("memberModal").classList.remove("open"); renderUnits(); renderStudents();
+  if(editingUnitId===justAddedUnitId) showJustAdded(); }
 
 /* ---------- かけもち受講（合計回数指定） ---------- */
 let editingFlexId=null;
@@ -2005,6 +2052,65 @@ function startManual(){
 // 手動配置を固定として残したまま、残り（待機エリア）を自動配置
 function fillRest(){ pushUndo("残りを自動配置"); run(true); toast("固定コマを尊重して残りを自動配置しました"); }
 
+/* ---------- 生成後に足したユニット・増やした回数 ---------- */
+// 生成結果の未配置を、今のユニット設定に合わせ直す（最低回数 − 配置済み − 待機中）。変わったら true
+function reconcileUnplaced(){
+  if(!lastResult||lastResult.manual||!lastResult.occ) return false;
+  const before=JSON.stringify(lastResult.unplaced||[]);
+  const placed={}; lastResult.occ.sessions.forEach(s=>placed[s.unitId]=(placed[s.unitId]||0)+1);
+  const staged={}; (lastResult.staged||[]).forEach(x=>staged[x.unitId]=(staged[x.unitId]||0)+1);
+  const old={}; (lastResult.unplaced||[]).forEach(x=>old[x.unitId]=x);
+  const out=[];
+  state.units.forEach(u=>{
+    const rest=uMin(u)-(placed[u.id]||0)-(staged[u.id]||0);
+    if(rest<=0) return;
+    const o=old[u.id];
+    // 生成時に置けなかった分より増えていれば、生成のあとで足した分
+    out.push({unitId:u.id, remaining:rest, late:!o || o.late || rest>o.remaining});
+  });
+  if(lastResult.staged) lastResult.staged=lastResult.staged.filter(x=>state.units.some(u=>u.id===x.unitId));
+  lastResult.unplaced=out;
+  return JSON.stringify(out)!==before;
+}
+function refreshResultView(){
+  const needMin=state.units.reduce((a,u)=>a+uMin(u),0);
+  renderStats(lastResult,needMin,lastResult.occ.sessions.length);
+  renderViolations(lastResult); renderResultOutput(); renderRunTeacherStats(); renderDashboard();
+}
+// 今の配置は動かさず、未配置の分だけを空いている時間に置く
+function fillShortage(){
+  if(!lastResult||lastResult.manual) return;
+  reconcileUnplaced();
+  const targets=(lastResult.unplaced||[]).filter(x=>x.remaining>0);
+  if(!targets.length){ toast("足りないコマはありません"); return; }
+  pushUndo("足りない分を自動配置");
+  const occ=lastResult.occ; const timeline=buildTimeline();
+  // 今あるコマは局所探索で動かさないよう、一時的に固定扱いにする
+  const held=occ.sessions.filter(s=>!s.pinned); held.forEach(s=>s.pinned=true);
+  const order=targets.map(x=>{ const u=state.units.find(v=>v.id===x.unitId);
+    return {u, n:x.remaining, feas:timeline.filter(sl=>canPlace(u,sl,occ)).length}; })
+    .filter(x=>x.u).sort((a,b)=>a.feas-b.feas);
+  const added=[], failed=[];
+  for(const {u,n} of order){
+    for(let i=0;i<n;i++){
+      const cands=timeline.filter(sl=>canPlace(u,sl,occ));
+      if(!cands.length){ failed.push(`${u.subject}（あと${n-i}コマ）`); break; }
+      let bestCost=Infinity,ties=[];
+      for(const sl of cands){ applyPlace(u,sl,occ); const c=softCost(occ); removeLast(occ);
+        if(c<bestCost-1e-9){bestCost=c;ties=[sl];} else if(c<=bestCost+1e-9) ties.push(sl); }
+      applyPlace(u, ties[Math.floor(Math.random()*ties.length)], occ);
+      added.push(u.id);
+    }
+  }
+  localSearch(occ,timeline,400); // 動くのは今回置いたコマだけ
+  held.forEach(s=>s.pinned=false);
+  reconcileUnplaced();
+  afterManualEdit();
+  if(!added.length) toast("空いている時間がなく、置けませんでした: "+failed.join("・"));
+  else if(failed.length) toast(`${added.length}コマ置きました。置ききれず: `+failed.join("・"));
+  else toast(`${added.length}コマ置きました（ほかのコマは動かしていません）`);
+}
+
 /* ---------- 部分自動配置: 選んだユニット（や講師グループ）だけ先に自動で置く ---------- */
 // 手動盤面（📌固定のみ）をベースに、指定ユニットの残りコマを自動配置→配置分は📌固定化
 function autoPlaceUnits(unitIds){
@@ -2121,7 +2227,8 @@ function renderViolations(res){
   (res.flexIssues||[]).forEach(p=>{ items.push({hard:true,t:"かけもち受講の不足",msg:p.msg}); });
   // 手動配置での制約破りをスキャン（登校不可・出勤不可・同時刻重複・遅時間NG禁止）
   scanConflicts(res.occ).forEach(m=>items.push({hard:true,t:"手動配置の問題",msg:m}));
-  res.unplaced.forEach(x=>{ const u=state.units.find(v=>v.id===x.unitId);
+  res.unplaced.forEach(x=>{ const u=state.units.find(v=>v.id===x.unitId); if(!u) return;
+    if(x.late){ items.push({hard:true,t:"未配置",msg:`「${u.subject}／${teacherById(u.teacherId).name}」は生成のあとに追加・回数変更したため、あと ${x.remaining}コマ 置かれていません。待機エリアから置くか、「足りない分だけ自動配置」を押してください。`}); return; }
     items.push({hard:true,t:"未配置",msg:`「${u.subject}／${teacherById(u.teacherId).name}」が最低回数（${uMin(u)}）まで あと ${x.remaining}コマ 置けませんでした。メンバーの登校可能時間が重なる枠が不足しています。`}); });
 
   // ソフト違反の内訳
@@ -2197,6 +2304,10 @@ function renderViolations(res){
 }
 /* 更新履歴（新しい順。開発日誌スタイル。リリース時にその日のエントリへ追記する） */
 const CHANGELOG=[
+ {d:"2026-12-11",h:"生成のあとでユニットを足せるように",items:[
+  "生成した時間割を表示しているときに、ユニットを足したり回数を増やしたりすると、足りない分が待機エリアと未配置の数に出るようにした。",
+  "「足りない分だけ自動配置」を足した。今あるコマは動かさず、足りないコマだけを空いている時間に置く。",
+  "「＋ ユニットを追加」は、科目・担当講師・回数を入れてからメンバー選択に進むようにした。追加した行は黄色の枠で示す。"]},
  {d:"2026-12-11",h:"データが消えたり上書きされたりしにくくする（レビューの指摘への対応）",items:[
   "バックアップの読み込み・サンプルに戻す・シーズンの削除・シーズンの初期化のあとは、共有にも反映するかを聞くようにした。「いいえ」なら共有からログアウトし、このPCだけに残す。",
   "共有に保存するとき、生徒かユニットの数が半分より減るなら、確かめてから送るようにした。受け口は上書きの前に前の版を残す（直近30版）。",
@@ -2647,6 +2758,7 @@ function hideChipTip(){ if(chipTipEl) chipTipEl.style.display="none"; }
 function renderTray(){
   const tray=document.getElementById("stageTray");
   const fb=document.getElementById("fillRestBtn"); if(fb) fb.style.display=(lastResult&&lastResult.manual)?"":"none";
+  const fs=document.getElementById("fillShortBtn"); if(fs) fs.style.display=(lastResult&&!lastResult.manual&&(lastResult.unplaced||[]).some(x=>x.remaining>0))?"":"none";
   if(!lastResult||resultView==="person"){ tray.style.display="none"; return; }
   tray.style.display="flex";
   const c=trayCounts();
@@ -2885,6 +2997,7 @@ function reassignFlex(occ){
   return assignFlex(occ);
 }
 function afterManualEdit(){
+  reconcileUnplaced();
   lastResult.dirty=true; renderUnsavedBar(); saveResultDraft();
   if(lastResult.manual) lastResult.flexIssues=reassignFlex(lastResult.occ); // 手動で置いたコマにも かけもち を反映
   else lastResult.flexIssues=checkFlexIssues(lastResult.occ);               // 編集後の過不足を点検し直す
