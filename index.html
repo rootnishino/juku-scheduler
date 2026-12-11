@@ -1513,7 +1513,7 @@ function renderUnits(){
           <button class="btn small danger" onclick="delUnit('${u.id}')">削除</button></td>`;
       tr.querySelector("input.usel").onchange=e=>toggleUnitSel(u.id,e.target.checked);
       tr.querySelector("input[type=text]").onchange=e=>{u.subject=e.target.value;save();};
-      tr.querySelector("select.tsel").onchange=e=>{u.teacherId=e.target.value;save();renderTeachers();renderUnits();};
+      tr.querySelector("select.tsel").onchange=e=>{u.teacherId=e.target.value;save();renderTeachers();renderUnits();onUnitTeacherChanged(u.id);};
       const kfix=tr.querySelector("input.kfix"), kmin=tr.querySelector("input.kmin"), kmax=tr.querySelector("input.kmax");
       if(kfix) kfix.onchange=e=>{const v=Math.max(1,+e.target.value||1); u.komaMin=v; u.komaMax=v; save(); renderUnits();};
       if(kmin) kmin.onchange=e=>{u.komaMin=Math.max(1,+e.target.value||1); if(u.komaMax<u.komaMin)u.komaMax=u.komaMin; save(); renderUnits();};
@@ -2077,14 +2077,45 @@ function refreshResultView(){
   renderStats(lastResult,needMin,lastResult.occ.sessions.length);
   renderViolations(lastResult); renderResultOutput(); renderRunTeacherStats(); renderDashboard();
 }
+// 配置の記録（どのマスにどの講師・生徒がいるか）を、今のユニット設定で作り直す。コマの位置は変えない
+function rebuildOcc(occ){
+  const ss=occ.sessions; occ.cells={}; occ.unitDays={}; occ.sessions=[];
+  ss.forEach(s=>{ const u=state.units.find(x=>x.id===s.unitId); if(!u) return;
+    applyPlace(u,s.slot,occ); occ.sessions[occ.sessions.length-1]=s; });
+}
+// 担当講師を変えたユニットのコマのうち、新しい講師では置けない位置にあるもの（出勤できない・同じ時間に別の授業）
+function teacherBrokenIdx(){
+  if(!lastResult||!lastResult.occ) return [];
+  const changed=new Set(lastResult.teacherChanged||[]);
+  if(!changed.size) return [];
+  const occ=lastResult.occ, out=[];
+  occ.sessions.forEach((s,i)=>{ if(!changed.has(s.unitId)) return;
+    const u=state.units.find(x=>x.id===s.unitId); if(!u) return;
+    const key=s.slot.w+"_"+s.slot.d+"_"+s.slot.k;
+    const clash=occ.sessions.some((o,j)=>j!==i && o.slot.w===s.slot.w && o.slot.d===s.slot.d && o.slot.k===s.slot.k &&
+      (state.units.find(x=>x.id===o.unitId)||{}).teacherId===u.teacherId);
+    if(clash||!teacherAvailable(u.teacherId,key)) out.push(i); });
+  return out;
+}
+function onUnitTeacherChanged(unitId){
+  if(!lastResult||!lastResult.occ) return;
+  rebuildOcc(lastResult.occ);
+  if(!lastResult.manual){ const a=lastResult.teacherChanged=lastResult.teacherChanged||[]; if(!a.includes(unitId)) a.push(unitId); }
+  if(lastResult.occ.sessions.some(s=>s.unitId===unitId)) refreshResultView(); // 位置は変えていないので未保存にはしない
+}
 // 今の配置は動かさず、未配置の分だけを空いている時間に置く
 function fillShortage(){
   if(!lastResult||lastResult.manual) return;
+  const broken=teacherBrokenIdx();
+  reconcileUnplaced();
+  if(!broken.length && !(lastResult.unplaced||[]).some(x=>x.remaining>0)){ toast("足りないコマはありません"); return; }
+  pushUndo(broken.length?"変更した分を組み直す":"足りない分を自動配置");
+  const occ=lastResult.occ; const timeline=buildTimeline();
+  // 講師を変えて置けなくなったコマを外し、足りない分として置き直す
+  broken.sort((a,b)=>b-a).forEach(i=>removePlace(i,occ));
+  lastResult.teacherChanged=[];
   reconcileUnplaced();
   const targets=(lastResult.unplaced||[]).filter(x=>x.remaining>0);
-  if(!targets.length){ toast("足りないコマはありません"); return; }
-  pushUndo("足りない分を自動配置");
-  const occ=lastResult.occ; const timeline=buildTimeline();
   // 今あるコマは局所探索で動かさないよう、一時的に固定扱いにする
   const held=occ.sessions.filter(s=>!s.pinned); held.forEach(s=>s.pinned=true);
   const order=targets.map(x=>{ const u=state.units.find(v=>v.id===x.unitId);
@@ -2106,7 +2137,8 @@ function fillShortage(){
   held.forEach(s=>s.pinned=false);
   reconcileUnplaced();
   afterManualEdit();
-  if(!added.length) toast("空いている時間がなく、置けませんでした: "+failed.join("・"));
+  if(!added.length&&!failed.length) toast("足りないコマはありません");
+  else if(!added.length) toast("空いている時間がなく、置けませんでした: "+failed.join("・"));
   else if(failed.length) toast(`${added.length}コマ置きました。置ききれず: `+failed.join("・"));
   else toast(`${added.length}コマ置きました（ほかのコマは動かしていません）`);
 }
@@ -2199,8 +2231,13 @@ function scanConflicts(occ){
   for(const key in occ.cells){ const n=occ.cells[key].units.length;
     if(n>mc){ const [w,d,k]=key.split("_").map(Number); const km=state.komas.find(x=>x.id===k);
       out.push(`第${w+1}週${DOW[d]}曜 ${km?km.label:k}：同時に ${n} 授業（教室数 ${mc} を超過）。`); } }
+  const tSlot={};
   occ.sessions.forEach(s=>{ const u=state.units.find(x=>x.id===s.unitId); if(!u) return;
     const key=s.slot.w+"_"+s.slot.d+"_"+s.slot.k;
+    // 講師の同時刻重複（担当講師を変えたときに起こる）
+    const tk=u.teacherId+"|"+key;
+    if(tSlot[tk]){ const tc=teacherById(u.teacherId); out.push(`${tc?tc.name:"講師"} が同じ時間に「${tSlot[tk]}」と「${u.subject}」の2つを担当しています（${wk(s)}）。`); }
+    else tSlot[tk]=u.subject;
     // 講師の出勤可否
     if(!teacherAvailable(u.teacherId,key)){ const tc=teacherById(u.teacherId);
       out.push(`${tc?tc.name:"講師"} の出勤できない時間に「${u.subject}」を配置（${wk(s)}）。`); }
@@ -2224,6 +2261,8 @@ function renderViolations(res){
     for(const uid in byU){ const u=state.units.find(x=>x.id===uid);
       items.push({hard:true,t:"待機エリア",msg:`「${u?u.subject:uid}」を ${byU[uid]}コマ 手動で退避中です。待機エリアからグリッドに戻してください。`}); }
   }
+  if(res===lastResult && !res.manual){ const nb=teacherBrokenIdx();
+    if(nb.length) items.push({hard:true,t:"担当講師の変更",msg:`担当講師を変えたユニットの ${nb.length}コマ が、新しい講師では出勤できない時間か、同じ時間に別の授業がある位置にあります。「変更した分だけ組み直す」で置き直せます。`}); }
   (res.flexIssues||[]).forEach(p=>{ items.push({hard:true,t:"かけもち受講の不足",msg:p.msg}); });
   // 手動配置での制約破りをスキャン（登校不可・出勤不可・同時刻重複・遅時間NG禁止）
   scanConflicts(res.occ).forEach(m=>items.push({hard:true,t:"手動配置の問題",msg:m}));
@@ -2307,7 +2346,9 @@ const CHANGELOG=[
  {d:"2026-12-11",h:"生成のあとでユニットを足せるように",items:[
   "生成した時間割を表示しているときに、ユニットを足したり回数を増やしたりすると、足りない分が待機エリアと未配置の数に出るようにした。",
   "「足りない分だけ自動配置」を足した。今あるコマは動かさず、足りないコマだけを空いている時間に置く。",
-  "「＋ ユニットを追加」は、科目・担当講師・回数を入れてからメンバー選択に進むようにした。追加した行は黄色の枠で示す。"]},
+  "「＋ ユニットを追加」は、科目・担当講師・回数を入れてからメンバー選択に進むようにした。追加した行は黄色の枠で示す。",
+  "生成のあとで担当講師を変えたとき、新しい講師では出勤できない時間や、同じ時間に別の授業がある位置のコマを、チェック結果に出すようにした。",
+  "そのときは「変更した分だけ組み直す」を押すと、そのコマだけを置き直す。ほかのコマは動かさない。"]},
  {d:"2026-12-11",h:"データが消えたり上書きされたりしにくくする（レビューの指摘への対応）",items:[
   "バックアップの読み込み・サンプルに戻す・シーズンの削除・シーズンの初期化のあとは、共有にも反映するかを聞くようにした。「いいえ」なら共有からログアウトし、このPCだけに残す。",
   "共有に保存するとき、生徒かユニットの数が半分より減るなら、確かめてから送るようにした。受け口は上書きの前に前の版を残す（直近30版）。",
@@ -2758,7 +2799,11 @@ function hideChipTip(){ if(chipTipEl) chipTipEl.style.display="none"; }
 function renderTray(){
   const tray=document.getElementById("stageTray");
   const fb=document.getElementById("fillRestBtn"); if(fb) fb.style.display=(lastResult&&lastResult.manual)?"":"none";
-  const fs=document.getElementById("fillShortBtn"); if(fs) fs.style.display=(lastResult&&!lastResult.manual&&(lastResult.unplaced||[]).some(x=>x.remaining>0))?"":"none";
+  const fs=document.getElementById("fillShortBtn");
+  if(fs){ const nb=(lastResult&&!lastResult.manual)?teacherBrokenIdx().length:0;
+    fs.style.display=(lastResult&&!lastResult.manual&&(nb||(lastResult.unplaced||[]).some(x=>x.remaining>0)))?"":"none";
+    fs.textContent=nb?"▶ 変更した分だけ組み直す":"▶ 足りない分だけ自動配置";
+    fs.title=nb?"担当講師を変えて置けなくなったコマと足りないコマだけを、ほかのコマは動かさずに置き直します":"今の配置は動かさず、足りないコマだけを空いている時間に置きます"; }
   if(!lastResult||resultView==="person"){ tray.style.display="none"; return; }
   tray.style.display="flex";
   const c=trayCounts();
