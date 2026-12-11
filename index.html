@@ -130,9 +130,10 @@
   td.drop-na [data-sess]{opacity:.4}
   /* コマを選んだときの移動先：講師と生徒全員が出席できるマスだけを強く光らせ、ほかは薄くする */
   #weeksOut.mv-active td[data-cell]:not(.mv-target) [data-sess]:not(.dragging):not(.hl-unit){opacity:.3}
-  /* 選んだコマ（太い青枠）と、同じユニットのほかのコマ（青枠）。枠は影で描くので、ほかの要素の位置は変わらない */
-  #weeksOut.mv-active [data-sess].dragging{opacity:1;box-shadow:0 0 0 3px #1d4ed8;border-radius:4px}
-  #weeksOut.mv-active [data-sess].hl-unit{opacity:1;box-shadow:0 0 0 2px #2f6df6;border-radius:4px}
+  /* 選んだコマ（黒の太枠）と、同じユニットのほかのコマ（黒の点線枠）。色に頼らず、線の太さと形で見分ける。
+     outline で描くので、ほかの要素の位置は変わらない */
+  #weeksOut.mv-active [data-sess].dragging{opacity:1;box-shadow:none;outline:3px solid #111;outline-offset:0}
+  #weeksOut.mv-active [data-sess].hl-unit{opacity:1;box-shadow:none;outline:2px dashed #111;outline-offset:0}
   #weeksOut.mv-active td[data-cell]:not(.mv-target):not(.drop-na){background:#f6f7f9}
   /* 移動先は黄色（赤・緑・ピンク・グレーを見分けにくい人でも分かるよう、明るい黄色と濃い枠で明るさの差をつける） */
   td.mv-target{background:#ffe14d !important;outline:3px solid #6b5200;outline-offset:-3px;cursor:pointer}
@@ -320,7 +321,7 @@
         <button class="btn small" id="vw-person" onclick="setResultView('person')">個人時間割</button>
         <select id="personSel" style="width:auto;display:none" onchange="renderResultOutput()"></select>
       </div>
-      <p class="hint" style="margin:8px 0 0">コマを<b>クリック</b>すると、講師と生徒全員が出席できるマスが<b style="background:#ffe14d;outline:2px solid #6b5200;padding:0 3px">黄色</b>で光り、同じユニットのほかのコマが<b style="color:#2f6df6">青い枠</b>で示されます。黄色のマスをクリックすると移動します。移動先に同じ講師のコマや、同じ生徒の別の授業があれば、そのコマは待機エリアへ押し出されます。中にコマがあるマスも、黄色ならそのまま移動先にできます。黄色以外の場所（元のコマも含む）をクリックすると取り消し。待機エリアのチップを選んだときも同じです。コマを<b>ドラッグ</b>した場合は、グレーの斜線のマス（条件違反あり）にも置けます。<b>Ctrl+Z（Macは⌘Z）</b>で直前の操作を取り消せます。</p>
+      <p class="hint" style="margin:8px 0 0">コマを<b>クリック</b>すると、講師と生徒全員が出席できるマスが<b style="background:#ffe14d;outline:2px solid #6b5200;padding:0 3px">黄色</b>で光り、選んだコマは<b style="outline:3px solid #111;padding:0 3px">黒の太枠</b>、同じユニットのほかのコマは<b style="outline:2px dashed #111;padding:0 3px">黒の点線枠</b>で示されます。黄色のマスをクリックすると移動します。移動先に同じ講師のコマや、同じ生徒の別の授業があれば、そのコマは待機エリアへ押し出されます。中にコマがあるマスも、黄色ならそのまま移動先にできます。黄色以外の場所（元のコマも含む）をクリックすると取り消し。待機エリアのチップを選んだときも同じです。コマを<b>ドラッグ</b>した場合は、グレーの斜線のマス（条件違反あり）にも置けます。<b>Ctrl+Z（Macは⌘Z）</b>で直前の操作を取り消せます。</p>
     </div>
     <div id="stageTray" style="display:none"></div>
     <div id="weeksOut"></div>
@@ -2052,6 +2053,7 @@ const CHANGELOG=[
   "「すでに他のユニットが入ってるコマも移動先の対象になって、移動させたら入っているのは避難枠に押し出される」→ 全体時間割で、同じ講師の別ユニットが入っているマスもオレンジの点線で移動先として表示する。そこへドラッグ（またはクリック）すると、入っていたコマは待機エリアへ移り、動かしたコマが入る。待機エリアのチップから置くときも同じ。",
   "押し出されたコマが📌固定だった場合は、固定を外して待機エリアへ入れる。Ctrl+Z 1回で、移動と押し出しの両方が元に戻る。",
   "「ドラッグ先は講師と生徒全員が出席できるところがわかりやすくなってほしい」→ 移動先の色を分けた。講師と生徒全員が出席できる空きマスは緑の実線と緑の背景。押し出し先は紫の点線にし、押し出したあと全員が出席できるマスは背景も緑にする。条件違反があるマスは、空きマスならグレーの斜線、押し出し先なら紫の点線のみ。説明文に色の見本を付けた。押し出し先の枠は、メンバーが重なるコマのハイライト（オレンジ枠）と見分けられるよう、オレンジから紫に変えた。",
+  "「青も弱い」→ 選んだコマの太い青枠を黒の太枠に、同じユニットのほかのコマの青枠を黒の点線枠に変えた。色ではなく、線の太さと形で見分けられる。",
   "「緑じゃなくて黄色にして」（緑と赤とピンクとグレーが区別つかない、という声）→ 移動先のマスを、明るい黄色と濃い茶色の枠にした。中のコマも同じ黄色で塗る。ほかのコマは薄くなるので、科目色の黄色（英語など）とは明るさで見分けられる。",
   "「このレイアウトなら『緑のコマ以外をクリックしたらキャンセル』の仕様でいい」→ 元のコマをクリックしたときも取り消しに戻した。緑以外のどこをクリックしても取り消しになる。",
   "「コマをクリックした時、そのコマは他どの時間に入っているかが分かった方がいい」→ コマ（または待機エリアのチップ）を選ぶと、同じユニットのほかのコマを青い枠で示し、薄くしないようにした。選んだコマ自体は太い青枠にした（前は薄く表示されていた）。枠は影で描くので、ほかの要素の位置は変わらない。",
