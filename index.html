@@ -1927,6 +1927,7 @@ function schedule(){
   }
   // 局所探索で改善（固定コマは動かさない）
   localSearch(occ,timeline,1500);
+  refine(occ,timeline);
   // 追加配置: 最低回数を超えて最大回数まで「時間割を悪化させない場合のみ」入れる（無理には入れない）
   for(const u of shuffle(state.units)){
     let placed=occ.sessions.filter(s=>s.unitId===u.id).length;
@@ -1940,6 +1941,7 @@ function schedule(){
       applyPlace(u,best,occ); occ.sessions[occ.sessions.length-1].optional=true; placed++;
     }
   }
+  refine(occ,timeline); // 追加配置で並びが変わった分をもう一度
   // かけもち受講の振り分け
   const flexIssues=assignFlex(occ);
   return {occ,unplaced,pinIssues,flexIssues};
@@ -2038,6 +2040,115 @@ function localSearch(occ,timeline,iters){
     cur=bestCost;
   }
 }
+// ユニット u のコマを1つ足したときのスコアの増え方を、置き先ごとに返す関数を作る。
+// softCost と同じ採点を、関係する分（u の週・日、メンバーと講師のその日）だけ数える。採点を変えるときは両方を直す。
+function placeCostFn(u,occ,extra){
+  const order={}; state.komas.forEach((k,i)=>order[k.id]=i);
+  const tc=teacherById(u.teacherId), part=!!(tc&&tc.part), SWm=studentWeights();
+  const wOf=m=>(SWm[m]||{w:1}).w;
+  const gapMs=u.members.filter(m=>!studentFlexGap(m));
+  const weekN={}, dayN={}, stuDay={}, teaDay={}; let total=1;
+  gapMs.forEach(m=>stuDay[m]={});
+  const unitOf=new Map(state.units.map(x=>[x.id,x]));
+  occ.sessions.forEach(s=>{
+    const v=unitOf.get(s.unitId), d=s.slot.dayId, k=order[s.slot.k];
+    if(v.id===u.id){ total++; weekN[s.slot.w]=(weekN[s.slot.w]||0)+1; dayN[d]=(dayN[d]||0)+1; }
+    if(part && v.teacherId===u.teacherId) (teaDay[d]=teaDay[d]||[]).push(k);
+    v.members.forEach(m=>{ if(stuDay[m]) (stuDay[m][d]=stuDay[m][d]||[]).push(k); });
+  });
+  let pairs=0; for(const w in weekN) pairs+=weekN[w]*(weekN[w]-1)/2;
+  const W=state.weeks, q=Math.floor(total/W), r=total%W;
+  const minPairs=r*(q+1)*q/2+(W-r)*q*(q-1)/2;
+  const gaps=a=>a.length?Math.max(...a)-Math.min(...a)+1-a.length:0;
+  const lateNG=unitHasLateNG(u), people=[...u.members,...(extra||[])];
+  return sl=>{
+    const k=order[sl.k], d=sl.dayId, key=sl.w+"_"+sl.d+"_"+sl.k;
+    let c=Math.max(0,pairs+(weekN[sl.w]||0)-minPairs);
+    if(dayN[d]) c+=2.0;
+    for(const m of gapMs){ const a=stuDay[m][d]; if(a) c+=(gaps([...a,k])-gaps(a))*wOf(m); }
+    if(part){ const a=teaDay[d]; c+= a ? gaps([...a,k])-gaps(a)-(a.length===1?2.0:0) : 2.0; }
+    if(sl.koma.avoidMS && lateNG) c+=1.0;
+    for(const m of people) if(studentPrefersNot(m,key)) c+=wOf(m);
+    if(teacherPrefersNot(u.teacherId,key)) c+=1.0;
+    return c;
+  };
+}
+// 仕上げ: どのコマを1つだけ別のマスへ動かしてもスコアが下がらなくなるまで、全コマ×全候補を試して動かす（局所解）。
+// 局所探索は無作為に選ぶので、良い移動先が残ることがある。固定コマは動かさない。
+// 動かすたびにスコアが必ず下がるので、同じ配置に戻って終わらなくなることはない。
+function polish(occ,timeline){
+  let still=0; // 続けて「動かす必要がなかった」コマの数。全コマ分たまれば終わり
+  while(still<occ.sessions.length){
+    const s=occ.sessions[0]; // 先頭を調べて末尾へ回す
+    if(s.pinned){ occ.sessions.push(occ.sessions.shift()); still++; continue; }
+    const u=state.units.find(x=>x.id===s.unitId);
+    removePlace(0,occ);
+    const cost=placeCostFn(u,occ,s.extra);
+    let best=s.slot,bestCost=cost(s.slot)-1e-9;
+    for(const sl of timeline){ if(!canPlace(u,sl,occ)) continue;
+      const c=cost(sl); if(c<bestCost){bestCost=c;best=sl;} }
+    applyPlace(u,best,occ);
+    still = best===s.slot ? still+1 : 0;
+    s.slot=best; occ.sessions[occ.sessions.length-1]=s; // 追加配置などの印を残す
+  }
+}
+// 空きコマのある生徒（空きOKの生徒は除く）とバイト講師、1コマだけ出勤のバイト講師の、受け持つコマを集める
+function gapSessions(occ){
+  const order={}; state.komas.forEach((k,i)=>order[k.id]=i);
+  const unitOf=new Map(state.units.map(x=>[x.id,x])), stu={}, tea={};
+  const add=(o,id,s)=>{ const d=o[id]=o[id]||{}; (d[s.slot.dayId]=d[s.slot.dayId]||[]).push(order[s.slot.k]); };
+  occ.sessions.forEach(s=>{ const u=unitOf.get(s.unitId), tc=teacherById(u.teacherId);
+    u.members.forEach(m=>{ if(!studentFlexGap(m)) add(stu,m,s); });
+    if(tc&&tc.part) add(tea,u.teacherId,s); });
+  const gap=a=>Math.max(...a)-Math.min(...a)+1>a.length;
+  const badStu=new Set(Object.keys(stu).filter(m=>Object.values(stu[m]).some(gap)));
+  const badTea=new Set(Object.keys(tea).filter(t=>Object.values(tea[t]).some(a=>a.length===1||gap(a))));
+  return occ.sessions.filter(s=>{ const u=unitOf.get(s.unitId);
+    return !s.pinned && (badTea.has(u.teacherId) || u.members.some(m=>badStu.has(m))); });
+}
+// 2コマの入れ替えを1回だけ行う。空きコマに関わるコマ A を、動かせば良くなるのに別のコマ B がいて入れないマスへ移し、
+// B は空いた所を含むいちばん良いマスへ移す。2つ合わせてスコアが下がるときだけ動かして true を返す。
+function swapOnce(occ,timeline){
+  const unitOf=new Map(state.units.map(x=>[x.id,x]));
+  const take=s=>removePlace(occ.sessions.indexOf(s),occ);
+  const put=(s,sl)=>{ applyPlace(unitOf.get(s.unitId),sl,occ); s.slot=sl; occ.sessions[occ.sessions.length-1]=s; };
+  for(const A of gapSessions(occ)){
+    const ua=unitOf.get(A.unitId), from=A.slot;
+    take(A);
+    const costA=placeCostFn(ua,occ,A.extra), oldA=costA(from);
+    const goals=timeline.filter(sl=>sl.dayId!==from.dayId||sl.k!==from.k).map(sl=>({sl,c:costA(sl)}))
+      .filter(x=>x.c<oldA-1e-9).sort((a,b)=>a.c-b.c);
+    for(const {sl} of goals){
+      const at=occ.sessions.filter(s=>s.slot.w===sl.w&&s.slot.d===sl.d&&s.slot.k===sl.k);
+      let block=at.filter(s=>{ const v=unitOf.get(s.unitId); return v.teacherId===ua.teacherId||v.members.some(m=>ua.members.includes(m)); });
+      if(block.length>1) continue;
+      if(!block.length) block=at; // 教室が埋まっているだけなら、どれか1つにどいてもらう
+      for(const B of block){
+        if(B.pinned||B.unitId===A.unitId) continue;
+        const ub=unitOf.get(B.unitId), bFrom=B.slot;
+        take(B);
+        if(canPlace(ua,sl,occ)){
+          const old=oldA+placeCostFn(ub,occ,B.extra)(bFrom);
+          const newA=placeCostFn(ua,occ,A.extra)(sl);
+          put(A,sl);
+          const costB=placeCostFn(ub,occ,B.extra); let best=null, bestC=old-newA-1e-9;
+          for(const t of timeline){ if(!canPlace(ub,t,occ)) continue; const c=costB(t); if(c<bestC){bestC=c;best=t;} }
+          if(best){ put(B,best); return true; }
+          take(A);
+        }
+        put(B,bFrom);
+      }
+    }
+    put(A,from);
+  }
+  return false;
+}
+// 生成の仕上げ: 1コマの移動でも、空きコマに注目した2コマの入れ替えでも良くならなくなるまで続ける
+function refine(occ,timeline){
+  const limit=performance.now()+REFINE_MAX_MS;
+  do{ polish(occ,timeline); }while(performance.now()<limit && swapOnce(occ,timeline));
+}
+const REFINE_MAX_MS=10000; // 時間がかかりすぎるときの打ち切り
 function shuffle(a){ a=a.slice(); for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
 
 /* ---------- 実行・描画 ---------- */
@@ -2170,6 +2281,7 @@ function fillShortage(){
     }
   }
   localSearch(occ,timeline,400); // 動くのは今回置いたコマだけ
+  refine(occ,timeline);
   held.forEach(s=>s.pinned=false);
   reconcileUnplaced();
   afterManualEdit();
@@ -2212,6 +2324,7 @@ function autoPlaceUnits(unitIds){
     }
     // 局所探索は未固定（=今回置いた分）だけ動く
     localSearch(occ,timeline,600);
+    refine(occ,timeline);
     // 今回の配置を📌固定化（手動配置と同じ扱い。以降の自動配置でも動かない）
     occ.sessions.forEach(s=>{ if(!s.pinned && unitIds.includes(s.unitId)){ s.pinned=true;
       const u=state.units.find(x=>x.id===s.unitId); (u.pins=u.pins||{})[s.slot.w+"_"+s.slot.d+"_"+s.slot.k]=true; } });
@@ -2379,6 +2492,11 @@ function renderViolations(res){
 }
 /* 更新履歴（新しい順。開発日誌スタイル。リリース時にその日のエントリへ追記する） */
 const CHANGELOG=[
+ {d:"2026-12-23",h:"自動生成の仕上げを追加",items:[
+  "「最適解でなくてもせめて局所解は出せてほしい」→ 自動生成の最後に、全部のコマについて移動先を1つずつ試す仕上げを足した。どのコマも、1つだけ動かしたのではソフト違反スコアが下がらない状態になるまで続ける。📌固定したコマは動かさない。",
+  "「足りない分を自動配置」と「選択したユニットを自動配置」でも、今回置いたコマに同じ仕上げをする。",
+  "「生徒の空きとか講師の空きコマに注目して、2コマの入れ替えも試してほしい」→ 空きコマのある生徒・バイト講師と、1コマだけ出勤するバイト講師のコマについて、行きたいマスに別のコマがあるときは、そのコマをほかのマスへ移して入れ替えるようにした。2つ合わせてスコアが下がるときだけ動かす。",
+ ]},
  {d:"2026-12-11",h:"生成のあとでユニットを足せるように",items:[
   "生成した時間割を表示しているときに、ユニットを足したり回数を増やしたりすると、足りない分が待機エリアと未配置の数に出るようにした。",
   "「足りない分だけ自動配置」を足した。今あるコマは動かさず、足りないコマだけを空いている時間に置く。",
